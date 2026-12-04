@@ -308,115 +308,125 @@ def get_topological_weight(block_a: str, block_b: str, floor_a: str = "", floor_
 
 def detect_cascading_incidents(complaints: list, time_window_hours: float = 24.0) -> list:
     """Pillar 4: Spatio-Temporal Infrastructure Cascade Kernel (ST-ICK).
-    
+
     Identifies multi-point infrastructural failures that stem from a single shared
-    root-cause (e.g. electrical feeder phase drop or water main rupture across adjacent blocks).
+    root-cause using topological adjacency W_topo, exponential temporal decay,
+    pairwise semantic similarity, and BFS connected-component clustering.
     """
+    from collections import Counter, deque
     from datetime import datetime
     import math
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
 
     if not complaints or len(complaints) < 2:
         return []
 
     # Filter to active/open complaints
     active = [c for c in complaints if c.get("status") in ("Open", "In Progress", None)]
-    if len(active) < 2:
+    n = len(active)
+    if n < 2:
         return []
 
-    cascades = []
-    visited_ids = set()
+    # Parse timestamps once
+    timestamps = []
+    for c in active:
+        try:
+            timestamps.append(datetime.fromisoformat(c.get("created_at", "")))
+        except Exception:
+            timestamps.append(datetime.now())
 
-    for i in range(len(active)):
+    # Pairwise TF-IDF semantic similarity matrix cos(z_i, z_j)
+    texts = [f"{c.get('title', '')} {c.get('description', '')}".strip() for c in active]
+    try:
+        vec = TfidfVectorizer(stop_words="english", ngram_range=(1, 2), min_df=1)
+        tfidf_mat = vec.fit_transform(texts)
+        sem_sim = cosine_similarity(tfidf_mat)
+    except Exception:
+        sem_sim = None
+
+    # Build undirected adjacency list for edges with A_ij >= 0.40
+    adj = [[] for _ in range(n)]
+    for i in range(n):
         ci = active[i]
-        cid = ci["id"]
-        if cid in visited_ids:
-            continue
-
-        cluster = [ci]
         cat_i = ci.get("category", "")
         ward_i = ci.get("ward", "")
-        time_i_str = ci.get("created_at", "")
-
-        try:
-            dt_i = datetime.fromisoformat(time_i_str)
-        except Exception:
-            dt_i = datetime.now()
-
-        for j in range(i + 1, len(active)):
+        for j in range(i + 1, n):
             cj = active[j]
-            cjd = cj["id"]
-            if cjd in visited_ids:
-                continue
-
             cat_j = cj.get("category", "")
             ward_j = cj.get("ward", "")
-            time_j_str = cj.get("created_at", "")
 
-            try:
-                dt_j = datetime.fromisoformat(time_j_str)
-            except Exception:
-                dt_j = datetime.now()
-
-            # Time delta in hours
-            dt_hours = abs((dt_i - dt_j).total_seconds()) / 3600.0
+            dt_hours = abs((timestamps[i] - timestamps[j]).total_seconds()) / 3600.0
             if dt_hours > time_window_hours:
                 continue
 
-            # Category compatibility (same domain or cross-domain hazard)
             same_category = (cat_i == cat_j)
             is_infra_hazard = ("Electricity" in cat_i and "Electricity" in cat_j) or \
                               ("Water" in cat_i and "Water" in cat_j) or \
                               ("Infrastructure" in cat_i and "Electricity" in cat_j)
-
             if not (same_category or is_infra_hazard):
                 continue
 
-            # Topological infrastructure adjacency weight
             w_topo = get_topological_weight(ward_i, ward_j, ci.get("floor", ""), cj.get("floor", ""))
-
-            # Temporal decay kernel: exp(-dt / tau) with tau = 8 hours
             k_time = math.exp(-dt_hours / 8.0)
+            s_ij = float(sem_sim[i, j]) if sem_sim is not None else 0.5
+            # Combine topological, temporal, and semantic signals
+            sem_factor = 0.6 + 0.4 * max(0.0, min(1.0, s_ij))
+            affinity = w_topo * k_time * sem_factor
 
-            # Spatio-Temporal Affinity A_ij
-            affinity = w_topo * k_time
-
-            # Cascade Threshold
             if affinity >= 0.40:
-                cluster.append(cj)
-                visited_ids.add(cjd)
+                adj[i].append(j)
+                adj[j].append(i)
 
-        if len(cluster) >= 2:
-            visited_ids.add(cid)
-            # Determine root building & hypothesis
-            blocks = list({c.get("ward", "") for c in cluster})
-            total_high = sum(1 for c in cluster if c.get("priority") == "High")
-            
-            # Formulate root-cause diagnosis
-            shared_cat = cluster[0].get("category", "General Infrastructure")
-            if "Electricity" in shared_cat:
-                hypothesis = f"Shared Electrical Riser / Transformer Feeder Trip linking {', '.join(blocks)}."
-                action = "Dispatch High-Voltage Substation Engineering Team to inspect central panel."
-            elif "Water" in shared_cat:
-                hypothesis = f"Common Water Main Pressure Drop or Overhead Pump Failure affecting {', '.join(blocks)}."
-                action = "Inspect Central Reservoir Pump & Riser Non-Return Valves."
-            elif "Classroom" in shared_cat:
-                hypothesis = f"Floor-wide Networking / Power Distribution Unit Outage across {', '.join(blocks)}."
-                action = "Reboot Building Core Switch & Check Secondary UPS Backup."
-            else:
-                hypothesis = f"Spatially Coincident Infrastructure Incident Cascade in {', '.join(blocks)}."
-                action = "Initiate Joint Facility Inspection Protocol."
+    # Extract connected components via BFS
+    visited = [False] * n
+    cascades = []
+    for start in range(n):
+        if visited[start] or not adj[start]:
+            continue
+        comp_indices = []
+        queue = deque([start])
+        visited[start] = True
+        while queue:
+            u = queue.popleft()
+            comp_indices.append(u)
+            for v in adj[u]:
+                if not visited[v]:
+                    visited[v] = True
+                    queue.append(v)
 
-            cascades.append({
-                "cascade_id": f"CAS-{len(cascades) + 1:03d}",
-                "primary_category": shared_cat,
-                "incident_count": len(cluster),
-                "affected_buildings": blocks,
-                "complaint_ids": [c["id"] for c in cluster],
-                "severity": "Critical Cascade" if total_high > 0 else "Moderate Cascade",
-                "hypothesis": hypothesis,
-                "recommended_action": action,
-                "earliest_report": min(c.get("created_at", "") for c in cluster),
-                "latest_report": max(c.get("created_at", "") for c in cluster),
-            })
+        if len(comp_indices) < 2:
+            continue
+
+        cluster = [active[idx] for idx in comp_indices]
+        blocks = sorted({c.get("ward", "") for c in cluster if c.get("ward")})
+        total_high = sum(1 for c in cluster if c.get("priority") == "High")
+        shared_cat = Counter(c.get("category", "General Infrastructure") for c in cluster).most_common(1)[0][0]
+
+        if "Electricity" in shared_cat:
+            hypothesis = f"Shared Electrical Riser / Transformer Feeder Trip linking {', '.join(blocks)}."
+            action = "Dispatch High-Voltage Substation Engineering Team to inspect central panel."
+        elif "Water" in shared_cat:
+            hypothesis = f"Common Water Main Pressure Drop or Overhead Pump Failure affecting {', '.join(blocks)}."
+            action = "Inspect Central Reservoir Pump & Riser Non-Return Valves."
+        elif "Classroom" in shared_cat:
+            hypothesis = f"Floor-wide Networking / Power Distribution Unit Outage across {', '.join(blocks)}."
+            action = "Reboot Building Core Switch & Check Secondary UPS Backup."
+        else:
+            hypothesis = f"Spatially Coincident Infrastructure Incident Cascade in {', '.join(blocks)}."
+            action = "Initiate Joint Facility Inspection Protocol."
+
+        cascades.append({
+            "cascade_id": f"CAS-{len(cascades) + 1:03d}",
+            "primary_category": shared_cat,
+            "incident_count": len(cluster),
+            "affected_buildings": blocks,
+            "complaint_ids": [c["id"] for c in cluster],
+            "severity": "Critical Cascade" if total_high > 0 else "Moderate Cascade",
+            "hypothesis": hypothesis,
+            "recommended_action": action,
+            "earliest_report": min(c.get("created_at", "") for c in cluster),
+            "latest_report": max(c.get("created_at", "") for c in cluster),
+        })
 
     return sorted(cascades, key=lambda x: x["incident_count"], reverse=True)

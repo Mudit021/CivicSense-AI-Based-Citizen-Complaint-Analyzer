@@ -54,6 +54,7 @@ except Exception:  # pragma: no cover - offline fallback
 try:
     from nltk.stem import WordNetLemmatizer
     _LEMMATIZER = WordNetLemmatizer()
+    _LEMMATIZER.lemmatize("complaints", "n")
     _HAS_LEMMATIZER = True
 except Exception:  # pragma: no cover
     _LEMMATIZER = None
@@ -90,9 +91,12 @@ def _guess_pos(word: str) -> str:
 
 def lemmatize(tokens: list) -> list:
     """Reduce words to base forms using WordNet lemmatization."""
-    if not _HAS_LEMMATIZER:
+    if not _HAS_LEMMATIZER or _LEMMATIZER is None:
         return tokens
-    return [_LEMMATIZER.lemmatize(t, _guess_pos(t)) for t in tokens]
+    try:
+        return [_LEMMATIZER.lemmatize(t, _guess_pos(t)) for t in tokens]
+    except LookupError:
+        return tokens
 
 
 def remove_stopwords(tokens: list) -> list:

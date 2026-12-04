@@ -1,0 +1,102 @@
+{
+  "dataset_samples": 575,
+  "classification_benchmarks": {
+    "TF-IDF + MultinomialNB": {
+      "accuracy": 0.7913,
+      "macro_f1": 0.7858,
+      "ece": 0.3634
+    },
+    "TF-IDF + LogisticRegression": {
+      "accuracy": 0.847,
+      "macro_f1": 0.8407,
+      "ece": 0.4827
+    },
+    "TF-IDF + LinearSVC (Uncalibrated, T=1.0)": {
+      "accuracy": 0.8557,
+      "macro_f1": 0.851,
+      "ece": 0.4757
+    },
+    "NCM-Net (MiniLM + Calibrated + Mondrian)": {
+      "accuracy": 0.8974,
+      "macro_f1": 0.8975,
+      "ece": 0.0243,
+      "optimal_temperature": 0.2871,
+      "conformal_sweep": {
+        "alpha=0.05": {
+          "target_coverage": 0.95,
+          "empirical_coverage": 0.9652,
+          "avg_set_size": 1.313,
+          "singleton_rate": 0.732,
+          "vision_compute_saved_pct": 70.3
+        },
+        "alpha=0.10": {
+          "target_coverage": 0.9,
+          "empirical_coverage": 0.9183,
+          "avg_set_size": 1.073,
+          "singleton_rate": 0.927,
+          "vision_compute_saved_pct": 75.0
+        },
+        "alpha=0.15": {
+          "target_coverage": 0.85,
+          "empirical_coverage": 0.8974,
+          "avg_set_size": 1.002,
+          "singleton_rate": 0.998,
+          "vision_compute_saved_pct": 75.0
+        },
+        "alpha=0.20": {
+          "target_coverage": 0.8,
+          "empirical_coverage": 0.8974,
+          "avg_set_size": 1.0,
+          "singleton_rate": 1.0,
+          "vision_compute_saved_pct": 75.0
+        }
+      },
+      "mcnemar_vs_tfidf_svc": {
+        "b_01": 31,
+        "b_10": 55,
+        "chi2": 6.1512,
+        "p_value": 0.013133
+      }
+    }
+  },
+  "ag_cma_noise_stress": [
+    {
+      "noise_rate": 0.0,
+      "naive_fusion_f1": 0.8975,
+      "ag_cma_f1": 0.8975
+    },
+    {
+      "noise_rate": 0.2,
+      "naive_fusion_f1": 0.8724,
+      "ag_cma_f1": 0.8975
+    },
+    {
+      "noise_rate": 0.4,
+      "naive_fusion_f1": 0.8462,
+      "ag_cma_f1": 0.8975
+    },
+    {
+      "noise_rate": 0.6,
+      "naive_fusion_f1": 0.8277,
+      "ag_cma_f1": 0.8975
+    },
+    {
+      "noise_rate": 0.8,
+      "naive_fusion_f1": 0.8029,
+      "ag_cma_f1": 0.8975
+    }
+  ],
+  "neuro_symbolic_safety": {
+    "total_hazard_cases": 10,
+    "statistical_only_recall": 0.3,
+    "neuro_symbolic_fol_recall": 0.9
+  },
+  "stick_cascade_clustering": {
+    "total_open_incidents": 6,
+    "dispatches_isolated": 6,
+    "dispatches_dbscan_gps": 6,
+    "dispatches_with_stick": 3,
+    "stick_reduction_pct": 50.0,
+    "cascades_detected": 2
+  }
+}

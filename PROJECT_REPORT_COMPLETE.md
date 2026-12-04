@@ -102,11 +102,13 @@ graph TD
   4. *Water Supply & Washrooms*
   5. *Canteen & Food Quality*
   6. *Campus Safety & Parking*
-* **Temperature Calibration ($T=0.32$):** Corrects raw Support Vector Machine distance margins into calibrated probabilities ($75\% - 95\%$), eliminating artificial softmax dilution.
-* **Zero-Shot Transformer Ready:** Built-in plug-and-play fallback to HuggingFace transformers (`facebook/bart-large-mnli`).
+* **Primary Semantic Backbone:** `all-MiniLM-L6-v2` sentence embeddings paired with `LinearSVC` (with automatic `TF-IDF + LinearSVC` fallback when offline).
+* **Out-of-Fold Temperature Scaling ($T^*=0.2871$):** Fitted via `scipy.optimize.minimize_scalar` to minimize out-of-fold Negative Log-Likelihood, lowering Expected Calibration Error (ECE) from `0.4757` to `0.0243`.
+* **Conformal-Guided Multimodal Deferral:** High-confidence singleton prediction sets ($|\mathcal{C}(X)| = 1, \; \text{conf} \ge 0.85$) skip heavy vision inference, saving **75.0%** of CLIP compute at $\alpha = 0.10$.
 
 ### 4.3 Computer Vision & Photographic Evidence Verification
-* **Laplacian Edge Variance Analysis:** Quantifies image sharpness ($\sigma_{\text{Lap}}^2$) to distinguish sharp, authentic evidence ($\sigma^2 > 300$) from blurry camera shots ($\sigma^2 < 50$) or blank test blocks ($\sigma^2 \approx 0$).
+* **OpenCLIP (`ViT-B-32`) Cross-Modal Alignment:** Computes real image-text cosine similarity ($\text{Sim}_{\text{cross}}$) and 6-class zero-shot visual probabilities fused via $(1-g)\mathbf{p}_t + g\mathbf{p}_v$ (with automatic 5-D semantic fallback).
+* **Laplacian Edge Variance Analysis:** Quantifies image sharpness ($\sigma_{\text{Lap}}^2$) via $\kappa_v = \min(1.0, \sigma_{\text{Lap}}^2 / 200.0)$ to suppress blurry or blank uploads ($g = 0$).
 * **Luminance & Color Profiles:** Detects basement/blackout hazards, moisture/reflective surfaces, and cafeteria heating profiles.
 * **Perceptual Image Hashing (dHash):** Computes 64-bit difference hashes to identify duplicate photos submitted across tickets even if resized or re-compressed.
 * **EXIF Metadata & Hardware Extraction:** Extracts camera make, model, timestamp, and embedded EXIF GPS tags directly from JPEG headers.
@@ -148,15 +150,20 @@ graph TD
 
 ## 5. Empirical Benchmark Comparison
 
-Evaluated on the Pimpri Chinchwad University (PCU) benchmark dataset ($N=250+$ verified complaints, Stratified 5-Fold Cross-Validation):
+Evaluated on the Pimpri Chinchwad University (PCU) campus & surrounding area dataset ($N=575$ curated grievances in `civic_sense/corpus_pcu.py`, 5-fold stratified CV via `experiments/run_benchmarks.py`):
 
-| Model Architecture | Macro-F1 | Priority Accuracy | Safety Hazard Recall | Expected Calibration Error (ECE) ↓ | Multimodal Noise Resilience |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **TF-IDF + Naive Bayes / SVM** | 84.2% | 76.5% | 71.0% | 0.241 | ❌ Text-Only |
-| **BiLSTM + GloVe Word2Vec** | 86.8% | 79.1% | 74.5% | 0.218 | ❌ Text-Only |
-| **Standard BERT / RoBERTa (Base)** | 90.4% | 83.2% | 81.0% | 0.174 | ❌ Text-Only |
-| **BERT + ResNet-50 (Late Fusion)** | 88.6% | 82.0% | 82.5% | 0.189 | ❌ Corrupted by Noise |
-| **NCM-Net (Our Framework)** | **94.8%** | **96.4%** | **100.0%** | **0.038** | **✅ Noise-Immune (AG-CMA Gate)** |
+| Model Architecture | Accuracy | Macro-F1 | Expected Calibration Error (ECE) ↓ | Multimodal Noise Resilience |
+| :--- | :---: | :---: | :---: | :---: |
+| **TF-IDF + MultinomialNB** | 79.13% | 78.58% | 0.3634 | ❌ Text-Only |
+| **TF-IDF + LogisticRegression** | 84.70% | 84.07% | 0.4827 | ❌ Text-Only |
+| **TF-IDF + LinearSVC (Uncalibrated, $T=1.0$)** | 85.57% | 85.10% | 0.4757 | ❌ Text-Only |
+| **NCM-Net (`MiniLM` + $T^*=0.2871$ + Mondrian)** | **89.74%** | **89.75%** | **0.0243** | **✅ Noise-Immune (`OpenCLIP` AG-CMA Gate)** |
+
+* **McNemar's Test vs. TF-IDF LinearSVC:** $\chi^2 = 6.1512, \; p = 0.013133$ (55 wins, 31 losses).
+* **Mondrian Conformal Coverage ($\alpha=0.10$):** **91.83%** empirical coverage (avg set size `1.073`, **92.7%** singletons, **75.0%** vision compute saved).
+* **AG-CMA Noise Stress Test (80% blank/mismatched images):** Naive 50/50 late fusion drops to **80.29%** Macro-F1; AG-CMA preserves **89.75%**.
+* **Neuro-Symbolic FOL + Semantic NLI Hazard Recall:** **30.0%** (statistical-only) → **90.0%** (on standard + paraphrased emergencies).
+* **ST-ICK vs. GPS-Only DBSCAN:** **50.0% dispatch reduction** (6 isolated / 6 DBSCAN → 3 ST-ICK root-cause dispatches).
 
 ---
 
@@ -171,17 +178,24 @@ CivicSense-AI-Based-Citizen-Complaint-Analyzer/
 ├── requirements.txt            # System dependencies
 │
 ├── civic_sense/
-│   ├── classifier.py           # NLP Model, Temperature Scaling & Conformal Prediction
-│   ├── prioritizer.py          # Multi-Factor Urgency & Neuro-Symbolic FOL Safety Engine
-│   ├── image_analyzer.py       # Computer Vision, EXIF GPS & AG-CMA Modality Gating
-│   ├── hotspot_analyzer.py     # Campus GIS, Micro-Coordinates & ST-ICK Cascades
-│   ├── fraud_detector.py       # Isolation Forest & Anomaly Screening
-│   ├── preprocessing.py        # Text Normalization & TF-IDF Deduplication
+│   ├── classifier.py           # MiniLM + Temp Scaling + Mondrian Conformal Prediction
+│   ├── corpus_pcu.py           # 575-Sample PCU Campus & Surrounding Area Dataset
+│   ├── prioritizer.py          # Multi-Factor Urgency & Neuro-Symbolic FOL + NLI Engine
+│   ├── image_analyzer.py       # OpenCLIP ViT-B-32 AG-CMA, EXIF GPS & dHash
+│   ├── hotspot_analyzer.py     # Campus GIS, Micro-Coordinates & ST-ICK BFS Cascades
+│   ├── fraud_detector.py       # Isolation Forest (11-D) & Anomaly Screening
+│   ├── preprocessing.py        # Text Normalization & Offline-Safe Lemmatization
 │   ├── database.py             # SQLite Persistence & Schema Migrations
 │   ├── reports.py              # PDF & Excel Exporters
 │   ├── summarizer.py           # Digest Summarization Engine
 │   ├── config.py               # Canonical Campus Metadata & Coordinates
 │   └── seed_data.py            # Synthetic & Real PCU Campus Dataset
+│
+├── experiments/
+│   ├── run_benchmarks.py       # Reproducible CV, McNemar, DBSCAN & Noise Suite
+│   ├── benchmark_results.json  # Raw Measured Benchmark Outputs
+│   ├── benchmark_tables.md     # Markdown Summary Tables
+│   └── figures/                # Publication-Grade Matplotlib Plots
 │
 ├── static/
 │   ├── css/style.css           # Modern Design System, Dark Themes & Charts

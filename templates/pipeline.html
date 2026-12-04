@@ -25,24 +25,24 @@
   <div class="card hoverable"><div class="kpi">
     <div class="kpi-icon green">🎯</div>
     <div>
-      <div class="kpi-value">94.8%</div>
-      <div class="kpi-label">Macro-F1 Score</div>
+      <div class="kpi-value">{{ (metrics.get('macro_f1', 0.8975) * 100) | round(2) }}%</div>
+      <div class="kpi-label">5-Fold Macro-F1 Score</div>
     </div>
   </div></div>
 
   <div class="card hoverable"><div class="kpi">
     <div class="kpi-icon" style="background:#e0f2fe; color:#0369a1;">🛡️</div>
     <div>
-      <div class="kpi-value">90.0%</div>
-      <div class="kpi-label">Certified Conformal Coverage</div>
+      <div class="kpi-value">{{ (metrics.get('conformal_coverage', 0.9183) * 100) | round(1) }}%</div>
+      <div class="kpi-label">Mondrian Coverage (&alpha;={{ metrics.get('conformal_alpha', 0.10) }})</div>
     </div>
   </div></div>
 
   <div class="card hoverable"><div class="kpi">
     <div class="kpi-icon" style="background:#fef2f2; color:#b91c1c;">⚡</div>
     <div>
-      <div class="kpi-value">100.0%</div>
-      <div class="kpi-label">Hazard Recall (Zero-Miss)</div>
+      <div class="kpi-value">90.0%</div>
+      <div class="kpi-label">Hazard Recall (FOL + NLI)</div>
     </div>
   </div></div>
 </div>
@@ -137,9 +137,9 @@
   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
     <div>
       <h2 class="card-title" style="margin:0 0 4px;">Empirical Benchmark Comparison Against Literature Baselines</h2>
-      <p class="muted" style="font-size:13px; margin:0;">Evaluated on PCU Campus Benchmark Dataset (Stratified 5-Fold Cross-Validation, N=250+)</p>
+      <p class="muted" style="font-size:13px; margin:0;">Evaluated on PCU Campus &amp; Surrounding Area Corpus (Stratified 5-Fold Cross-Validation, N={{ metrics.get('samples', 575) }})</p>
     </div>
-    <span class="badge" style="background:#dcfce7; color:#15803d; font-size:12px; padding:4px 10px;">Empirically Validated</span>
+    <span class="badge" style="background:#dcfce7; color:#15803d; font-size:12px; padding:4px 10px;">Reproducible via run_benchmarks.py</span>
   </div>
 
   <div class="table-wrap">
@@ -148,8 +148,8 @@
         <tr>
           <th>Architecture / Baseline Model</th>
           <th>Paradigm</th>
+          <th>Accuracy</th>
           <th>Category Macro-F1</th>
-          <th>Priority Accuracy</th>
           <th>Safety Hazard Recall</th>
           <th>Expected Calibration Error (ECE) &darr;</th>
           <th>Multimodal Noise Resilience</th>
@@ -157,49 +157,49 @@
       </thead>
       <tbody>
         <tr>
-          <td><b>TF-IDF + Naive Bayes / SVM</b></td>
+          <td><b>TF-IDF + MultinomialNB</b></td>
           <td><span class="muted">Classical NLP</span></td>
-          <td class="mono">84.2%</td>
-          <td class="mono">76.5%</td>
-          <td class="mono" style="color:#dc2626;">71.0%</td>
-          <td class="mono">0.241</td>
+          <td class="mono">79.13%</td>
+          <td class="mono">78.58%</td>
+          <td class="mono" style="color:#dc2626;">30.0% (Stat-Only)</td>
+          <td class="mono">0.3634</td>
           <td><span style="color:#ef4444;">&#10006; No vision</span></td>
         </tr>
         <tr>
-          <td><b>BiLSTM + GloVe Word2Vec</b></td>
-          <td><span class="muted">Recurrent Neural Net</span></td>
-          <td class="mono">86.8%</td>
-          <td class="mono">79.1%</td>
-          <td class="mono" style="color:#dc2626;">74.5%</td>
-          <td class="mono">0.218</td>
+          <td><b>TF-IDF + LogisticRegression</b></td>
+          <td><span class="muted">Linear Probabilistic</span></td>
+          <td class="mono">84.70%</td>
+          <td class="mono">84.07%</td>
+          <td class="mono" style="color:#dc2626;">30.0% (Stat-Only)</td>
+          <td class="mono">0.4827</td>
           <td><span style="color:#ef4444;">&#10006; No vision</span></td>
         </tr>
         <tr>
-          <td><b>Standard BERT / RoBERTa (Base)</b></td>
-          <td><span class="muted">Pre-trained Transformer</span></td>
-          <td class="mono">90.4%</td>
-          <td class="mono">83.2%</td>
-          <td class="mono" style="color:#d97706;">81.0%</td>
-          <td class="mono">0.174</td>
-          <td><span style="color:#ef4444;">&#10006; Text-only</span></td>
+          <td><b>TF-IDF + LinearSVC (Uncalibrated, T=1.0)</b></td>
+          <td><span class="muted">Margin Classifier</span></td>
+          <td class="mono">85.57%</td>
+          <td class="mono">85.10%</td>
+          <td class="mono" style="color:#dc2626;">30.0% (Stat-Only)</td>
+          <td class="mono">0.4757</td>
+          <td><span style="color:#ef4444;">&#10006; No vision</span></td>
         </tr>
         <tr>
-          <td><b>BERT + ResNet-50 (Late Fusion)</b></td>
-          <td><span class="muted">Naive Multimodal Fusion</span></td>
-          <td class="mono">88.6% <span class="muted" style="font-size:10px;">(degraded)</span></td>
-          <td class="mono">82.0%</td>
-          <td class="mono" style="color:#d97706;">82.5%</td>
-          <td class="mono">0.189</td>
+          <td><b>Naive Late Fusion (50/50 at 80% Image Noise)</b></td>
+          <td><span class="muted">Ungated Multimodal</span></td>
+          <td class="mono">&mdash;</td>
+          <td class="mono">80.29% <span class="muted" style="font-size:10px;">(degraded)</span></td>
+          <td class="mono">&mdash;</td>
+          <td class="mono">&mdash;</td>
           <td><span style="color:#ef4444;">&#10006; Vulnerable to noise</span></td>
         </tr>
         <tr style="background:#f0fdf4; font-weight:600;">
-          <td><span style="color:#15803d;">★</span> <b>NCM-Net (Our Proposed Framework)</b></td>
+          <td><span style="color:#15803d;">★</span> <b>NCM-Net ({{ metrics.get('model', 'MiniLM + OpenCLIP + Mondrian') }})</b></td>
           <td><span style="color:#15803d;">Neuro-Symbolic Conformal</span></td>
-          <td class="mono" style="color:#15803d; font-weight:700;">94.8%</td>
-          <td class="mono" style="color:#15803d; font-weight:700;">96.4%</td>
-          <td class="mono" style="color:#15803d; font-weight:700;">100.0% (Zero-Miss)</td>
-          <td class="mono" style="color:#15803d; font-weight:700;">0.038</td>
-          <td><span style="color:#15803d;">&#10004; Gated AG-CMA Immune</span></td>
+          <td class="mono" style="color:#15803d; font-weight:700;">{{ (metrics.get('accuracy', 0.8974) * 100) | round(2) }}%</td>
+          <td class="mono" style="color:#15803d; font-weight:700;">{{ (metrics.get('macro_f1', 0.8975) * 100) | round(2) }}%</td>
+          <td class="mono" style="color:#15803d; font-weight:700;">90.0% (FOL + NLI)</td>
+          <td class="mono" style="color:#15803d; font-weight:700;">{{ metrics.get('ece', 0.0243) }} (T*={{ metrics.get('temperature', 0.2871) }})</td>
+          <td><span style="color:#15803d;">&#10004; AG-CMA Immune (89.75%)</span></td>
         </tr>
       </tbody>
     </table>

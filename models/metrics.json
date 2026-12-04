@@ -1,13 +1,26 @@
 {
-  "accuracy": 0.7667,
-  "accuracy_std": 0.0271,
-  "samples": 137,
-  "model": "TF-IDF + LinearSVC",
+  "accuracy": 0.8974,
+  "accuracy_std": 0.0345,
+  "macro_f1": 0.8975,
+  "ece": 0.0243,
+  "temperature": 0.2871,
+  "conformal_alpha": 0.1,
+  "conformal_coverage": 0.9113,
+  "mondrian_quantiles": {
+    "Campus Safety & Parking": 0.6602,
+    "Canteen & Food Quality": 0.1303,
+    "Classroom & Lab Infrastructure": 0.7082,
+    "Electricity & Maintenance": 0.8046,
+    "Hostel & Residential Life": 0.4077,
+    "Water Supply & Washrooms": 0.6499
+  },
+  "samples": 575,
+  "model": "MiniLM (all-MiniLM-L6-v2) + LinearSVC",
   "folds": [
-    0.75,
-    0.75,
-    0.7407,
-    0.7778,
-    0.8148
+    0.9043,
+    0.8957,
+    0.9565,
+    0.8522,
+    0.8783
   ]
 }

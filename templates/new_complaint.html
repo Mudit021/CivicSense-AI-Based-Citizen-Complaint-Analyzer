@@ -17,7 +17,7 @@
 
       <div class="field">
         <label for="title">Title</label>
-        <input type="text" id="title" name="title" placeholder="e.g. Projector broken in Block A Room 304, or Basement parking lights out">
+        <input type="text" id="title" name="title" value="{{ form_data.get('title', '') if form_data and mode == 'analyze' else '' }}" placeholder="e.g. Projector broken in Block A Room 304, or Basement parking lights out">
       </div>
       
       <div class="grid grid-2" style="gap: 12px">
@@ -29,14 +29,14 @@
             </button>
           </div>
           <select id="ward" name="ward">
-            {% for b in wards %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+            {% for b in wards %}<option value="{{ b }}" {{ 'selected' if form_data and mode == 'analyze' and form_data.get('ward') == b }}>{{ b }}</option>{% endfor %}
           </select>
           <div id="loc-feedback" class="loc-feedback-badge" style="display:none;"></div>
         </div>
         <div class="field">
           <label for="floor">Floor / Level</label>
           <select id="floor" name="floor">
-            {% for f in floors %}<option value="{{ f }}">{{ f }}</option>{% endfor %}
+            {% for f in floors %}<option value="{{ f }}" {{ 'selected' if form_data and mode == 'analyze' and form_data.get('floor') == f }}>{{ f }}</option>{% endfor %}
           </select>
         </div>
       </div>
@@ -44,11 +44,11 @@
       <div class="grid grid-2" style="gap: 12px">
         <div class="field">
           <label for="room_number">Room / Lab / Facility No.</label>
-          <input type="text" id="room_number" name="room_number" placeholder="e.g. Room 204, CS Lab 2, Counter 1">
+          <input type="text" id="room_number" name="room_number" value="{{ form_data.get('room_number', '') if form_data and mode == 'analyze' else '' }}" placeholder="e.g. Room 204, CS Lab 2, Counter 1">
         </div>
         <div class="field">
           <label for="sub_location">Sub-Location / Area</label>
-          <input type="text" id="sub_location" name="sub_location" placeholder="e.g. Underground Parking, Washroom Wing, Mess">
+          <input type="text" id="sub_location" name="sub_location" value="{{ form_data.get('sub_location', '') if form_data and mode == 'analyze' else '' }}" placeholder="e.g. Underground Parking, Washroom Wing, Mess">
         </div>
       </div>
 
@@ -81,17 +81,20 @@
 
       <div class="field">
         <label for="description">Describe the problem in detail *</label>
-        <textarea id="description" name="description" rows="4" placeholder="Describe the facility issue, equipment fault, or student concern..."></textarea>
+        <textarea id="description" name="description" rows="4" placeholder="Describe the facility issue, equipment fault, or student concern...">{{ form_data.get('description', '') if form_data and mode == 'analyze' else '' }}</textarea>
       </div>
 
       <div class="field">
         <label for="source">Reporting Channel</label>
         <select id="source" name="source">
-          {% for s in sources %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+          {% for s in sources %}<option value="{{ s }}" {{ 'selected' if form_data and mode == 'analyze' and form_data.get('source') == s }}>{{ s }}</option>{% endfor %}
         </select>
       </div>
 
-      <button class="btn" type="submit">🤖 Analyze with AI Pipeline</button>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <button class="btn" type="submit" name="action" value="submit" id="submit-complaint-btn">📩 Submit Complaint</button>
+        <button class="btn secondary" type="submit" name="action" value="analyze" id="analyze-ai-btn">🤖 Analyze with AI Pipeline</button>
+      </div>
       <div class="muted" style="font-size: 12px; margin-top: 14px; line-height: 1.5;">
         <b>Quick Examples:</b><br/>
         • <em>"Projector screen is flickering and HDMI cable damaged in Block B Room 102"</em><br/>
@@ -107,9 +110,33 @@
     <div class="alert alert-error">{{ error }}</div>
     {% endif %}
 
-    {% if result %}
+    {% if mode == 'submit' and saved %}
+    <div class="card result-card" style="border-top: 3px solid #2b8a3e;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 class="card-title" style="margin:0; color:#2b8a3e;">✅ Grievance Submitted</h2>
+        <span class="badge badge-open">Open</span>
+      </div>
+      <p style="font-size:13.5px; color:var(--ink); line-height:1.6; margin-bottom:14px;">
+        Your campus grievance has been registered with Reference ID <b>#{{ saved }}</b> and routed to the concerned PCU facility team.
+      </p>
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px; font-size:12.5px; line-height:1.8; margin-bottom:14px;">
+        <div><b>Reference ID:</b> #{{ saved }}</div>
+        <div><b>Location:</b> {{ form_data.get('ward', result.ward) }}{% if form_data.get('floor') %} · {{ form_data.get('floor') }}{% endif %}{% if form_data.get('room_number') %} · {{ form_data.get('room_number') }}{% endif %}</div>
+        <div><b>Channel:</b> {{ form_data.get('source', 'Student Portal') }}</div>
+      </div>
+      <div class="table-actions">
+        <a class="btn small" href="{{ url_for('complaint_detail', cid=saved) }}">View Grievance #{{ saved }} →</a>
+        <a class="btn secondary small" href="{{ url_for('complaints') }}">All Complaints</a>
+      </div>
+    </div>
+    {% elif result %}
     <div class="card result-card">
-      <h2 class="card-title">AI Analysis · Grievance #{{ saved }}</h2>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:6px;">
+        <h2 class="card-title" style="margin:0;">AI Analysis Preview {% if saved %}· Grievance #{{ saved }}{% endif %}</h2>
+        {% if mode == 'analyze' %}
+        <span class="badge" style="background:#eef2ff; color:#4338ca; font-size:11px;">Dry-Run Preview · Not Saved</span>
+        {% endif %}
+      </div>
       <div class="result-grid">
         <div class="result-tile">
           <div class="k">Category</div>
@@ -365,13 +392,50 @@ function detectUserLocation() {
       })
       .then(res => res.json())
       .then(data => {
-        if (data.nearest_block) {
+        const submitBtn = document.getElementById('submit-complaint-btn');
+        const analyzeBtn = document.getElementById('analyze-ai-btn');
+        if (data.on_campus && data.nearest_block) {
           wardSelect.value = data.nearest_block;
           btnText.textContent = '✓ Location Detected';
           btn.classList.add('active');
+          feedback.style.background = '';
+          feedback.style.borderColor = '';
+          feedback.style.color = '';
+          feedback.innerHTML = `📍 Auto-selected <b>${data.nearest_block}</b> (${data.building_name}) · ${data.distance_meters}m away <span style="color:#30a46c; font-weight:700;">(On Campus)</span>`;
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.style.opacity = '';
+            submitBtn.style.cursor = '';
+            submitBtn.textContent = '📩 Submit Complaint';
+          }
+          if (analyzeBtn) {
+            analyzeBtn.disabled = false;
+            analyzeBtn.style.opacity = '';
+            analyzeBtn.style.cursor = '';
+          }
+        } else {
+          const distM = data.campus_distance_meters || data.distance_meters || 0;
+          const distLabel = distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM}m`;
+          const maxR = data.geofence_radius_meters || 800;
+          const realLoc = data.user_location_name ? `${data.user_location_name} (${lat.toFixed(4)}, ${lon.toFixed(4)})` : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
 
-          const campusTag = data.on_campus ? ' <span style="color:#30a46c; font-weight:700;">(On Campus)</span>' : ' <span style="color:#f5a524;">(Nearby PCU)</span>';
-          feedback.innerHTML = `📍 Auto-selected <b>${data.nearest_block}</b> (${data.building_name}) · ${data.distance_meters}m away${campusTag}`;
+          btnText.textContent = 'Recheck Location';
+          btn.classList.remove('active');
+          feedback.style.background = '#fef2f2';
+          feedback.style.borderColor = '#fecaca';
+          feedback.style.color = '#991b1b';
+          feedback.innerHTML = `🚫 <b>Away from PCU Campus</b> (${distLabel} away).<br><span style="font-size:11.5px;">📍 Your Location: <b>${realLoc}</b>. Complaints can only be registered within ${maxR}m of PCU campus.</span>`;
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.style.opacity = '0.55';
+            submitBtn.style.cursor = 'not-allowed';
+            submitBtn.textContent = '🚫 Away from PCU Campus — Submission Disabled';
+          }
+          if (analyzeBtn) {
+            analyzeBtn.disabled = true;
+            analyzeBtn.style.opacity = '0.55';
+            analyzeBtn.style.cursor = 'not-allowed';
+          }
         }
       })
       .catch(err => {
@@ -380,7 +444,7 @@ function detectUserLocation() {
       });
     },
     function(error) {
-      btnText.textContent = 'Auto-Detect Location';
+      btnText.textContent = 'Recheck Location';
       let msg = 'Unable to retrieve location.';
       if (error.code === error.PERMISSION_DENIED) {
         msg = 'Location permission denied by user. Select building manually.';
@@ -390,7 +454,7 @@ function detectUserLocation() {
       feedback.style.display = 'flex';
       feedback.innerHTML = `⚠️ ${msg}`;
     },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
   );
 }
 

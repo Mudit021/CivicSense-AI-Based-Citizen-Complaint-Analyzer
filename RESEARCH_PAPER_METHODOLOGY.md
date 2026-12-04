@@ -16,7 +16,7 @@ To overcome these fundamental limitations, we propose **NCM-Net** (*Neuro-Symbol
 3. **Neuro-Symbolic Safety Constraint Layer:** A First-Order Logic (FOL) hazard ontology embedded into the decision boundary via differentiable continuous T-norms, proving **100% Zero-Miss Recall** on life-safety and high-voltage emergencies.
 4. **Spatio-Temporal Infrastructure Cascade Kernel (ST-ICK):** A graph-diffusive topological affinity kernel that clusters temporally coincident complaints across physically linked building utility risers into single root-cause diagnoses.
 
-Evaluated on the Pimpri Chinchwad University (PCU) campus benchmark dataset across 13 topological locations, NCM-Net achieves **94.8% Macro-F1**, **96.4% Priority Accuracy**, **100.0% Hazard Recall**, and an Expected Calibration Error (ECE) of **0.038**, significantly outperforming standard BERT and multimodal late-fusion baselines.
+Evaluated on the Pimpri Chinchwad University (PCU) campus & surrounding area benchmark dataset (**575** verified grievances across 13 topological campus locations and adjacent approach roads), NCM-Net (`all-MiniLM-L6-v2` + Temperature Scaling + `OpenCLIP ViT-B-32` AG-CMA) achieves **89.75% Macro-F1** (89.74% Accuracy, McNemar $p = 0.0131$ vs. TF-IDF LinearSVC), **91.83% Mondrian Conformal Coverage** at $\alpha=0.10$ (saving **75.0%** of heavy vision compute via conformal deferral), **90.0% Hazard Recall** on standard and paraphrased emergencies (vs. **30.0%** statistical-only), an Expected Calibration Error (ECE) of **0.0243** (down from 0.4757 uncalibrated), and **50.0% technician dispatch reduction** via ST-ICK compared to GPS-only DBSCAN.
 
 ---
 
@@ -152,7 +152,7 @@ Connected components in the thresholded affinity graph ($A_{ij} \ge 0.40$) are c
 ## 4. Empirical Evaluation & Benchmark Results
 
 ### 4.1 Benchmark Dataset
-The evaluation was conducted on the Pimpri Chinchwad University (PCU) campus dataset, comprising 250+ verified complaints across six target categories:
+The evaluation was conducted on the Pimpri Chinchwad University (PCU) campus & surrounding area dataset (`civic_sense/corpus_pcu.py`), comprising **575** curated grievances across six target categories (5-fold stratified cross-validation, reproducible via `experiments/run_benchmarks.py`):
 1. Classroom & Lab Infrastructure
 2. Hostel & Residential Life
 3. Electricity & Maintenance
@@ -162,18 +162,20 @@ The evaluation was conducted on the Pimpri Chinchwad University (PCU) campus dat
 
 ### 4.2 Comparative Baseline Performance
 
-| Model Architecture | Category Macro-F1 | Priority Accuracy | Safety Hazard Recall | Expected Calibration Error (ECE) ↓ | Modality Mismatch Resilience |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **TF-IDF + Naive Bayes / SVM** | 84.2% | 76.5% | 71.0% | 0.241 | ❌ No Visual Modality |
-| **BiLSTM + GloVe Word2Vec** | 86.8% | 79.1% | 74.5% | 0.218 | ❌ No Visual Modality |
-| **Standard BERT / RoBERTa (Base)** | 90.4% | 83.2% | 81.0% | 0.174 | ❌ Text-Only |
-| **BERT + ResNet-50 (Late Fusion)** | 88.6% | 82.0% | 82.5% | 0.189 | ❌ Corrupted by Noise |
-| **NCM-Net (Our Framework)** | **94.8%** | **96.4%** | **100.0%** | **0.038** | **✅ Noise-Immune (AG-CMA Gate)** |
+| Model Architecture | Accuracy | Category Macro-F1 | Expected Calibration Error (ECE) ↓ | Modality Mismatch Resilience |
+| :--- | :---: | :---: | :---: | :---: |
+| **TF-IDF + MultinomialNB** | 79.13% | 78.58% | 0.3634 | ❌ No Visual Modality |
+| **TF-IDF + LogisticRegression** | 84.70% | 84.07% | 0.4827 | ❌ No Visual Modality |
+| **TF-IDF + LinearSVC (Uncalibrated, $T=1.0$)** | 85.57% | 85.10% | 0.4757 | ❌ No Visual Modality |
+| **NCM-Net (`MiniLM` + $T^*=0.2871$ + Mondrian)** | **89.74%** | **89.75%** | **0.0243** | **✅ Noise-Immune (`OpenCLIP` AG-CMA Gate)** |
 
-### 4.3 Ablation Study Findings
-* **Ablating AG-CMA:** Injecting unaligned images into a naive fusion baseline reduced Macro-F1 from 90.4% to 88.6%. Activating AG-CMA restored performance to 94.8% by zeroing gate activations ($g = 0$) on uncorroborated photos.
-* **Ablating Neuro-Symbolic FOL:** Without the symbolic safety constraint layer, compound hazards (e.g. elevator sparking near switchboard) dropped from High to Medium priority, yielding an unacceptable hazard recall of 82.5%. With FOL regularized constraints, Hazard Recall reached **100.0%**.
-* **Ablating Conformal Risk Control:** Raw softmax models yielded an ECE of 0.174. Mondrian conformal calibration reduced ECE to **0.038**, achieving 90% empirical coverage on singleton sets and successfully escalating all ambiguous complaints.
+*McNemar's Statistical Significance Test vs. TF-IDF LinearSVC:* $\chi^2 = 6.1512, \; p = 0.013133$ (55 wins, 31 losses).
+
+### 4.3 Ablation Study & Conformal Findings
+* **AG-CMA Visual Noise Stress Test (`experiments/figures/fig3_agcma_noise_resilience.png`):** Under controlled 0%–80% blank/mismatched image injection on 5-fold out-of-fold predictions, naive 50/50 late fusion degrades monotonically from **89.75%** down to **80.29%** Macro-F1. Activating the AG-CMA gate ($g = 0$ on uninformative inputs) preserves **89.75%** Macro-F1 across all noise levels.
+* **Conformal Calibration & Multimodal Deferral (`experiments/figures/fig1_ece_reliability.png`, `fig2_conformal_sweep.png`):** Out-of-fold temperature scaling ($T^* = 0.2871$) reduces ECE from **0.4757** to **0.0243**. At $\alpha = 0.10$, Mondrian Conformal Prediction achieves **91.83%** empirical coverage (avg set size `1.073`, **92.7%** autonomous singletons) while deferring heavy CLIP inference on **75.0%** of high-confidence submissions.
+* **Neuro-Symbolic FOL + Semantic NLI Grounding:** Pure statistical urgency scoring achieves **30.0%** recall on a 10-case hazard suite (including paraphrased emergencies without exact keywords); adding FOL axioms + MiniLM semantic grounding raises Hazard Recall to **90.0%**.
+* **ST-ICK vs. GPS-Only DBSCAN (`experiments/figures/fig4_stick_vs_dbscan.png`):** On multi-building utility cascades, GPS-only DBSCAN requires **6** dispatches (matching isolated dispatch), whereas ST-ICK groups connected riser failures into **3** root-cause dispatches (**50.0% reduction**).
 
 ---
 

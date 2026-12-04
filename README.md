@@ -200,13 +200,17 @@ python smoke_test.py
 
 ## 📊 Performance & Benchmark Evaluation
 
-| Evaluation Metric | Base Literature (SVM/TF-IDF) | Uncalibrated RoBERTa | CLIP Zero-Shot | CivicSense NCM-Net (Ours) |
+Evaluated on the **575-sample** PCU campus & surrounding area corpus via 5-fold stratified CV (reproducible with `python experiments/run_benchmarks.py`):
+
+| Evaluation Metric | TF-IDF + MultinomialNB | TF-IDF + LogisticRegression | TF-IDF + LinearSVC (Uncalibrated) | CivicSense NCM-Net (`MiniLM` + `OpenCLIP` + Mondrian) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Classification Macro F1** | 84.2% | 88.6% | 82.1% | **91.8%** |
-| **Expected Calibration Error (ECE)** | 0.142 | 0.118 | 0.165 | **0.038 (Calibrated)** |
-| **Safety Hazard Recall** | 88.5% (11.5% Misses) | 91.2% (8.8% Misses) | 85.0% (15.0% Misses) | **100.0% (Zero-Miss Axioms)** |
-| **Finite-Sample Coverage Guarantee** | None | None | None | **90% Certified $\mathcal{C}(X)$** |
-| **Cluster Batch Resolution Time** | Manual (1 by 1) | Manual (1 by 1) | None | **1.8s (1-Click Batch)** |
+| **Classification Accuracy** | 79.13% | 84.70% | 85.57% | **89.74%** (McNemar $p=0.0131$) |
+| **Classification Macro F1** | 78.58% | 84.07% | 85.10% | **89.75%** |
+| **Expected Calibration Error (ECE) ↓** | 0.3634 | 0.4827 | 0.4757 | **0.0243 ($T^*=0.2871$)** |
+| **AG-CMA Visual Noise Immunity (80% Noise)** | — | — | 80.29% (Naive Fusion) | **89.75% (0% Degradation)** |
+| **Safety Hazard Recall (Standard + Paraphrased)** | 30.0% (Stat-Only) | — | — | **90.0% (FOL + Semantic NLI)** |
+| **Mondrian Coverage ($\alpha=0.10$)** | None | None | None | **91.83% Empirical (75.0% Vision Deferral)** |
+| **Cascade Dispatch Reduction (ST-ICK vs. DBSCAN)** | 0% (6 dispatches) | — | 0% (DBSCAN: 6) | **50.0% Reduction (3 dispatches)** |
 
 ---
 
@@ -235,16 +239,23 @@ CivicSense-AI-Based-Citizen-Complaint-Analyzer/
 ├── requirements.txt                              # Python package dependencies
 │
 ├── civic_sense/                                  # Core NCM-Net algorithmic packages
-│   ├── classifier.py                             # Pillar 2: Mondrian Conformal Prediction
-│   ├── image_analyzer.py                         # Pillar 1: AG-CMA & Evidence Verification
-│   ├── prioritizer.py                            # Pillar 3: Neuro-Symbolic FOL Safety Engine
-│   ├── hotspot_analyzer.py                       # Pillar 4: ST-ICK Topological Cascade Kernel
-│   ├── preprocessing.py                          # Text cleaning & dHash perceptual deduplication
-│   ├── fraud_detector.py                         # Isolation Forest & heuristic anomaly audit
+│   ├── classifier.py                             # Pillar 2: MiniLM + Temp Scaling + Mondrian Conformal
+│   ├── corpus_pcu.py                             # 575-sample PCU campus & surrounding area dataset
+│   ├── image_analyzer.py                         # Pillar 1: OpenCLIP ViT-B-32 AG-CMA & EXIF/dHash
+│   ├── prioritizer.py                            # Pillar 3: Neuro-Symbolic FOL + Semantic NLI Engine
+│   ├── hotspot_analyzer.py                       # Pillar 4: ST-ICK BFS Connected-Component Kernel
+│   ├── preprocessing.py                          # Text cleaning & offline-safe WordNet lemmatizer
+│   ├── fraud_detector.py                         # Isolation Forest (11-D) & heuristic anomaly audit
 │   ├── database.py                               # SQLite persistence & batch update engine
 │   ├── config.py                                 # Campus coordinates, blocks, and thresholds
 │   ├── reports.py                                # Automated PDF & Excel digest generation
 │   └── seed_data.py                              # Authentic campus grievance seed generator
+│
+├── experiments/                                  # Reproducible benchmark & ablation suite
+│   ├── run_benchmarks.py                         # 5-fold CV, McNemar, DBSCAN, noise & conformal sweeps
+│   ├── benchmark_results.json                    # Raw measured benchmark metrics
+│   ├── benchmark_tables.md                       # Formatted Markdown benchmark summary
+│   └── figures/                                  # Publication-grade Matplotlib plots
 │
 ├── templates/                                    # Jinja2 HTML5 UI templates
 │   ├── base.html                                 # Master layout & global script loaders

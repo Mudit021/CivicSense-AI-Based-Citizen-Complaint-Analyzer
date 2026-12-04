@@ -25,8 +25,79 @@ from PIL import Image, ExifTags
 import numpy as np
 from scipy.ndimage import laplace
 
-from .config import UPLOADS_DIR, ALLOWED_IMAGE_EXTENSIONS, PCU_COORDINATES
+from .config import UPLOADS_DIR, ALLOWED_IMAGE_EXTENSIONS, PCU_COORDINATES, CATEGORIES, CAMPUS_GEOFENCE_RADIUS_M
 from .hotspot_analyzer import CAMPUS_GEO_DATA
+
+USE_CLIP = os.environ.get("USE_CLIP", "1") == "1"
+_CLIP_CACHE = {"loaded": False, "failed": False, "model": None, "preprocess": None, "tokenizer": None, "cat_feats": None}
+
+_CLIP_CATEGORY_PROMPTS = {
+    "Classroom & Lab Infrastructure": "a photo of a university classroom, broken bench, damaged projector, or computer lab equipment",
+    "Hostel & Residential Life": "a photo of a university hostel room, broken bed, geyser, laundry machine, or dormitory corridor",
+    "Electricity & Maintenance": "a photo of electrical wiring, sparking switchboard, broken elevator, flickering light, or power panel",
+    "Water Supply & Washrooms": "a photo of a leaking water pipe, flooded washroom, broken tap, or drinking water cooler",
+    "Canteen & Food Quality": "a photo of university canteen food, unhygienic dining table, spoiled meal, or kitchen counter",
+    "Campus Safety & Parking": "a photo of dark underground parking, blocked campus gate, broken fire extinguisher, or road safety hazard",
+}
+
+
+def _get_clip():
+    """Lazy-load OpenCLIP ViT-B-32 once per process (with graceful offline fallback)."""
+    if not USE_CLIP or _CLIP_CACHE["failed"]:
+        return None
+    if _CLIP_CACHE["loaded"]:
+        return _CLIP_CACHE
+    try:
+        import torch
+        import open_clip
+        model, _, preprocess = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k")
+        model.eval()
+        tokenizer = open_clip.get_tokenizer("ViT-B-32")
+        prompts = [_CLIP_CATEGORY_PROMPTS[c] for c in CATEGORIES]
+        with torch.no_grad():
+            tokens = tokenizer(prompts)
+            cat_feats = model.encode_text(tokens)
+            cat_feats = cat_feats / cat_feats.norm(dim=-1, keepdim=True)
+        _CLIP_CACHE.update({
+            "loaded": True, "model": model, "preprocess": preprocess,
+            "tokenizer": tokenizer, "cat_feats": cat_feats,
+        })
+        return _CLIP_CACHE
+    except Exception as exc:
+        print(f"[CivicSense] OpenCLIP unavailable ({exc}); using 5-D semantic AG-CMA fallback.")
+        _CLIP_CACHE["failed"] = True
+        return None
+
+
+def _clip_analyze(img_rgb: Image.Image, description: str):
+    """Compute CLIP cross-modal cosine similarity and 6-class zero-shot visual probabilities."""
+    clip_ctx = _get_clip()
+    if clip_ctx is None:
+        return None, None
+    try:
+        import torch
+        model = clip_ctx["model"]
+        preprocess = clip_ctx["preprocess"]
+        tokenizer = clip_ctx["tokenizer"]
+        cat_feats = clip_ctx["cat_feats"]
+
+        img_tensor = preprocess(img_rgb).unsqueeze(0)
+        text_tokens = tokenizer([description[:256] or "campus infrastructure issue"])
+        with torch.no_grad():
+            img_feat = model.encode_image(img_tensor)
+            img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
+            txt_feat = model.encode_text(text_tokens)
+            txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
+
+            raw_cos = float((img_feat @ txt_feat.T).item())
+            # Calibrate CLIP cosine (~0.12-0.34) to [0, 1] scale for AG-CMA gate
+            sim_cross = round(max(0.0, min(1.0, (raw_cos - 0.12) / 0.22)), 3)
+
+            logits = (100.0 * (img_feat @ cat_feats.T)).softmax(dim=-1)[0]
+            vis_probs = {cat: round(float(logits[i].item()), 4) for i, cat in enumerate(CATEGORIES)}
+        return sim_cross, vis_probs
+    except Exception:
+        return None, None
 
 
 def _dms_to_decimal(dms, ref):
@@ -155,6 +226,9 @@ def find_image_duplicate(current_hash: str, ward: str = "") -> tuple:
 
 
 import base64
+import io
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB limit
 
 
 def analyze_image(file_storage, category: str = "", description: str = "") -> dict:
@@ -175,6 +249,7 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
     unique_name = ""
     saved_path = None
     ext = "jpg"
+    raw_bytes = None
 
     # Case 1: Werkzeug FileStorage object
     if hasattr(file_storage, "filename"):
@@ -188,12 +263,10 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
                 "is_valid": False,
                 "error": f"Invalid format '{ext}'. Allowed: {', '.join(ALLOWED_IMAGE_EXTENSIONS)}",
             }
-        unique_name = f"issue_{uuid.uuid4().hex[:12]}.{ext}"
-        saved_path = UPLOADS_DIR / unique_name
         try:
-            file_storage.save(str(saved_path))
+            raw_bytes = file_storage.read()
         except Exception as e:
-            return {"has_image": True, "is_valid": False, "error": f"Failed to save file: {e}"}
+            return {"has_image": True, "is_valid": False, "error": f"Failed to read upload: {e}"}
 
     # Case 2: Base64 data string (from JSON API or frontend canvas/filereader)
     elif isinstance(file_storage, str) and (file_storage.startswith("data:image/") or len(file_storage) > 80):
@@ -205,25 +278,34 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
                     ext = "jpg"
                 elif "webp" in header:
                     ext = "webp"
+                elif "gif" in header:
+                    ext = "gif"
             else:
                 b64_str = file_storage
                 ext = "jpg"
-            data = base64.b64decode(b64_str)
-            unique_name = f"issue_{uuid.uuid4().hex[:12]}.{ext}"
-            saved_path = UPLOADS_DIR / unique_name
-            with open(saved_path, "wb") as f:
-                f.write(data)
+            raw_bytes = base64.b64decode(b64_str, validate=True)
         except Exception as e:
             return {"has_image": True, "is_valid": False, "error": f"Base64 decode failed: {str(e)}"}
     else:
         return {"has_image": False}
 
-    try:
-        file_size_kb = round(saved_path.stat().st_size / 1024, 1)
+    if not raw_bytes or len(raw_bytes) > MAX_IMAGE_BYTES:
+        return {
+            "has_image": True,
+            "is_valid": False,
+            "error": "Image payload is empty or exceeds 10 MB limit.",
+        }
 
-        # Open and verify integrity with Pillow
-        with Image.open(saved_path) as img:
+    try:
+        # Verify integrity in memory before writing to disk
+        with Image.open(io.BytesIO(raw_bytes)) as img:
             img.verify()
+
+        unique_name = f"issue_{uuid.uuid4().hex[:12]}.{ext}"
+        saved_path = UPLOADS_DIR / unique_name
+        with open(saved_path, "wb") as f:
+            f.write(raw_bytes)
+        file_size_kb = round(len(raw_bytes) / 1024, 1)
 
         # Reopen for pixel analysis (verify closes the image stream)
         with Image.open(saved_path) as img:
@@ -288,47 +370,71 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
                 defect_tags.append("General Infrastructure Evidence")
 
             # 6. Pillar 1: Asymmetric Gated Cross-Modal Alignment (AG-CMA) & Evidence Consistency Verification (ECV)
-            # Evaluates whether visual features corroborate or contradict the textual grievance.
-            # If Sim_cross < tau (e.g. corrupted/irrelevant photo), gate g -> 0 to protect text NLP from noise.
-            base_sim = 0.70
+            # Evaluates cosine similarity Sim_cross(z_t, z_v) between 5-D semantic text & visual evidence vectors.
+            # Gate g = sigmoid(6.0 * (Sim_cross - 0.40)) * I(Sim_cross >= 0.35) * kappa_v
             match_notes = []
             desc_low = description.lower()
             cat_low = category.lower()
 
-            # Cross-modal alignment indicators
+            # 5-D Text Evidence Vector z_t: [darkness, water, food, structural, electrical]
             text_indicates_darkness = any(k in desc_low for k in ["dark", "dim", "unlit", "night", "parking", "blackout", "shadow"])
-            text_indicates_water = any(k in desc_low for k in ["water", "leak", "leaking", "washroom", "pipe", "tap", "flush", "drain", "flood"])
+            text_indicates_water = any(k in desc_low for k in ["water", "leak", "leaking", "washroom", "pipe", "tap", "flush", "drain", "flood", "seepage"])
             text_indicates_food = any(k in desc_low for k in ["canteen", "food", "mess", "rice", "curry", "stale", "rotten", "meal", "kitchen"])
-            text_indicates_structure = any(k in desc_low for k in ["crack", "broken", "shattered", "damaged", "wall", "bench", "projector", "door", "glass"])
+            text_indicates_structure = any(k in desc_low for k in ["crack", "broken", "shattered", "damaged", "wall", "bench", "projector", "door", "glass", "tile"])
             text_indicates_electrical = any(k in desc_low for k in ["wire", "spark", "switchboard", "socket", "light", "fan", "ac", "geyser", "lift", "elevator"])
 
-            # Compute cross-modal affinity vector
-            corroboration_score = 0.0
-            if text_indicates_darkness and ("Basement / Blackout Lighting" in defect_tags or scene_light_type in ("dark", "dim")):
-                corroboration_score += 0.25
+            z_t = np.array([
+                1.0 if (text_indicates_darkness or "safety" in cat_low) else 0.0,
+                1.0 if (text_indicates_water or "water" in cat_low) else 0.0,
+                1.0 if (text_indicates_food or "canteen" in cat_low or "food" in cat_low) else 0.0,
+                1.0 if (text_indicates_structure or "classroom" in cat_low or "hostel" in cat_low) else 0.0,
+                1.0 if (text_indicates_electrical or "electricity" in cat_low) else 0.0,
+            ], dtype=np.float32)
+
+            # 5-D Visual Evidence Vector z_v aligned to the same semantic axes
+            vis_dark = 1.0 if ("Basement / Blackout Lighting" in defect_tags or scene_light_type in ("dark", "dim")) else 0.1
+            vis_water = 1.0 if "Water / Reflective Surface" in defect_tags else (0.4 if b_mean > r_mean else 0.1)
+            vis_food = 1.0 if "Warm Food / Heating Equipment" in defect_tags else 0.1
+            vis_struct = min(1.0, lap_variance / 300.0) if lap_variance > 20.0 else 0.0
+            vis_elec = min(1.0, lap_variance / 250.0) * (1.0 if scene_light_type in ("dark", "normal") else 0.5) if lap_variance > 20.0 else 0.0
+            z_v = np.array([vis_dark, vis_water, vis_food, vis_struct, vis_elec], dtype=np.float32)
+
+            norm_t = float(np.linalg.norm(z_t))
+            norm_v = float(np.linalg.norm(z_v))
+            if norm_t > 1e-6 and norm_v > 1e-6:
+                heuristic_sim = float(np.dot(z_t, z_v) / (norm_t * norm_v))
+            else:
+                heuristic_sim = 0.0
+            heuristic_sim = round(max(0.0, min(1.0, heuristic_sim)), 3)
+
+            # Use OpenCLIP ViT-B-32 embeddings if available, else 5-D semantic vector similarity
+            clip_sim, clip_probs = _clip_analyze(img_rgb, description)
+            if clip_sim is not None:
+                sim_cross = clip_sim
+                encoder_used = "OpenCLIP-ViT-B-32"
+                match_notes.append(f"OpenCLIP ViT-B-32 cross-modal alignment score: {sim_cross}.")
+            else:
+                sim_cross = heuristic_sim
+                encoder_used = "5D-Semantic-Heuristic"
+
+            if text_indicates_darkness and vis_dark >= 0.9:
                 match_notes.append("Visual illumination confirms reported low-light/darkness hazard.")
-            if text_indicates_water and "Water / Reflective Surface" in defect_tags:
-                corroboration_score += 0.25
+            if text_indicates_water and vis_water >= 0.9:
                 match_notes.append("Reflective moisture tones corroborate reported plumbing/water incident.")
-            if text_indicates_food and ("Warm Food / Heating Equipment" in defect_tags or "canteen" in cat_low or "food" in cat_low):
-                corroboration_score += 0.25
+            if text_indicates_food and vis_food >= 0.9:
                 match_notes.append("Visual color histogram aligns with cafeteria meal environment.")
-            if text_indicates_structure and ("High Texture / Physical Structural Edge" in defect_tags or lap_variance > 250):
-                corroboration_score += 0.20
+            if text_indicates_structure and vis_struct >= 0.7:
                 match_notes.append("High Laplacian edge variance corroborates physical structural fracture.")
-            if text_indicates_electrical and (lap_variance > 180 or scene_light_type in ("dark", "normal")):
-                corroboration_score += 0.15
+            if text_indicates_electrical and vis_elec >= 0.6:
                 match_notes.append("High-contrast equipment contour corroborates electrical appliance.")
 
-            # Compute normalized cross-modal similarity: Sim_cross in [0.0, 1.0]
-            sim_cross = min(1.0, round(base_sim + corroboration_score, 2))
-
-            # Dynamic Asymmetric Modality Gate: g = sigmoid(6 * (Sim_cross - 0.40)) * I(Sim_cross >= 0.35)
-            # When image is blurry or uniform color, downweight gate
-            clarity_factor = 1.0 if sharpness_ok else 0.5
-            gate_arg = 6.0 * (sim_cross - 0.40)
-            sigmoid_g = 1.0 / (1.0 + math.exp(-gate_arg))
-            modality_gate_g = round(float(sigmoid_g * clarity_factor), 3)
+            # Asymmetric Modality Gate: g = sigmoid(6.0 * (Sim_cross - 0.40)) * I(Sim_cross >= 0.35) * kappa_v
+            kappa_v = min(1.0, lap_variance / 200.0)
+            if sim_cross >= 0.35:
+                sigmoid_g = 1.0 / (1.0 + math.exp(-6.0 * (sim_cross - 0.40)))
+                modality_gate_g = round(float(sigmoid_g * kappa_v), 3)
+            else:
+                modality_gate_g = 0.0
 
             # Evidence Verification & Anomaly Detection
             evidence_mismatch = False
@@ -338,11 +444,11 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
                 evidence_mismatch = True
                 mismatch_reason = "Uninformative/Blank image uploaded: Visual texture variance near zero."
                 modality_gate_g = 0.0
-                sim_cross = round(max(0.1, sim_cross - 0.4), 2)
+                sim_cross = round(max(0.0, sim_cross - 0.3), 3)
             elif (text_indicates_water or text_indicates_electrical) and lap_variance < 10.0:
                 evidence_mismatch = True
                 mismatch_reason = "Visual evidence lacks structural or moisture texture for reported physical incident."
-                modality_gate_g = round(modality_gate_g * 0.2, 3)
+                modality_gate_g = 0.0
 
             authenticity = "Verified Authentic Evidence" if (sharpness_ok and not evidence_mismatch) else (
                 "Evidence Discrepancy Flagged" if evidence_mismatch else "Low-Clarity Photo (Review Advised)"
@@ -356,12 +462,13 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
             )
 
             cross_modal_alignment = {
+                "encoder": encoder_used,
                 "similarity_score": sim_cross,
                 "modality_gate_g": modality_gate_g,
-                "is_corroborated": bool(corroboration_score > 0 and not evidence_mismatch),
+                "is_corroborated": bool(modality_gate_g > 0.35 and not evidence_mismatch),
                 "evidence_mismatch": evidence_mismatch,
                 "mismatch_reason": mismatch_reason,
-                "alignment_status": "Strong Alignment" if corroboration_score > 0 else (
+                "alignment_status": "Strong Alignment" if modality_gate_g >= 0.50 else (
                     "Discrepancy" if evidence_mismatch else "Neutral Alignment"
                 ),
                 "notes": match_notes,
@@ -382,6 +489,7 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
                 "visual_consistency_score": sim_cross,
                 "authenticity": authenticity,
                 "cross_modal_alignment": cross_modal_alignment,
+                "clip_category_probs": clip_probs or {},
                 "perceptual_hash": dhash,
                 "exif": exif,
                 "summary": summary,
@@ -389,7 +497,7 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
 
     except Exception as e:
         # Clean up failed upload
-        if saved_path.exists():
+        if saved_path and saved_path.exists():
             try:
                 saved_path.unlink()
             except Exception:
@@ -399,6 +507,26 @@ def analyze_image(file_storage, category: str = "", description: str = "") -> di
             "is_valid": False,
             "error": f"Failed to process image file: {str(e)}",
         }
+
+
+def _reverse_geocode(lat: float, lon: float) -> str:
+    """Resolve human-readable area/city name via OpenStreetMap Nominatim (best-effort, 2.5s timeout)."""
+    try:
+        import urllib.request
+        url = f"https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&zoom=14"
+        req = urllib.request.Request(url, headers={"User-Agent": "PCU-CivicSense/1.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        addr = data.get("address", {})
+        parts = [
+            addr.get("suburb") or addr.get("neighbourhood") or addr.get("village") or addr.get("town") or addr.get("road"),
+            addr.get("city") or addr.get("state_district") or addr.get("county"),
+            addr.get("state"),
+        ]
+        label = ", ".join(dict.fromkeys(p for p in parts if p))
+        return label or data.get("display_name", "")
+    except Exception:
+        return ""
 
 
 def find_nearest_building(lat: float, lon: float) -> dict:
@@ -424,18 +552,22 @@ def find_nearest_building(lat: float, lon: float) -> dict:
             best_block = block_name
             best_info = info
 
-    # Check if within 1.5 km of PCU center
+    # Check if within campus geofence radius of PCU center
     pcu_center_dist = _haversine(lat, lon, PCU_COORDINATES["lat"], PCU_COORDINATES["lon"])
-    on_campus = pcu_center_dist <= 800
+    on_campus = pcu_center_dist <= CAMPUS_GEOFENCE_RADIUS_M
+    user_location_name = "" if on_campus else _reverse_geocode(lat, lon)
 
     return {
         "nearest_block": best_block,
         "building_name": best_info["name"] if best_info else best_block,
         "building_type": best_info.get("type", "Facility") if best_info else "Campus",
         "distance_meters": round(best_dist, 1),
+        "campus_distance_meters": round(pcu_center_dist, 1),
+        "geofence_radius_meters": CAMPUS_GEOFENCE_RADIUS_M,
         "target_lat": best_info["lat"] if best_info else lat,
         "target_lon": best_info["lon"] if best_info else lon,
         "on_campus": on_campus,
+        "user_location_name": user_location_name,
         "user_lat": round(lat, 6),
         "user_lon": round(lon, 6),
     }

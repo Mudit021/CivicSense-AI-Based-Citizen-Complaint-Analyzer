@@ -9,6 +9,7 @@ Implements the six-stage pipeline from the base paper and exposes it through:
   - weekly digest reports with PDF & Excel export
 """
 import json
+import os
 from datetime import datetime
 
 from flask import (Flask, abort, jsonify, redirect, render_template, request,
@@ -28,6 +29,7 @@ from civic_sense.reports import generate_excel, generate_pdf
 from civic_sense.summarizer import generate_weekly_report
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB max request payload
 
 # ---------------------------------------------------------------------------
 # Startup: DB, model, demo data
@@ -74,7 +76,7 @@ def run_pipeline(title: str, description: str, ward: str, source: str,
     image_analysis = json.dumps(img_res) if img_res.get("has_image") else ""
 
     # 4. Multimodal Category Refinement & Confidence Calibration
-    category, confidence = refine_category_with_vision(raw_category, raw_conf, img_res)
+    category, confidence = refine_category_with_vision(raw_category, raw_conf, img_res, conformal_info=conformal_info)
     if conformal_info:
         conformal_info["refined_category"] = category
         conformal_info["refined_confidence"] = confidence
@@ -207,7 +209,10 @@ def complaints():
 def new_complaint():
     result = None
     saved = None
+    mode = None
+    form_data = {}
     if request.method == "POST":
+        action = request.form.get("action", "submit")
         title = request.form.get("title", "").strip()
         description = request.form.get("description", "").strip()
         ward = request.form.get("ward", CAMPUS_BLOCKS[0])
@@ -215,6 +220,11 @@ def new_complaint():
         room_number = request.form.get("room_number", "").strip()
         sub_location = request.form.get("sub_location", "").strip()
         source = request.form.get("source", "Student Portal")
+        form_data = {
+            "title": title, "description": description, "ward": ward,
+            "floor": floor, "room_number": room_number,
+            "sub_location": sub_location, "source": source,
+        }
 
         # Location auto-detect coordinates
         raw_lat = request.form.get("user_lat", "").strip()
@@ -232,30 +242,46 @@ def new_complaint():
         if not description:
             return render_template("new_complaint.html", error="Please describe the issue.",
                                     wards=CAMPUS_BLOCKS, campus_blocks=CAMPUS_BLOCKS,
-                                    sources=SOURCES, floors=FLOORS)
+                                    sources=SOURCES, floors=FLOORS, form_data=form_data)
+        if user_lat is not None and user_lon is not None:
+            geo_check = find_nearest_building(user_lat, user_lon)
+            if not geo_check["on_campus"]:
+                dist_m = geo_check["campus_distance_meters"]
+                radius_m = geo_check["geofence_radius_meters"]
+                return render_template(
+                    "new_complaint.html",
+                    error=f"Away from PCU Campus ({dist_m}m away). Complaints can only be registered within {radius_m}m of PCU campus.",
+                    wards=CAMPUS_BLOCKS, campus_blocks=CAMPUS_BLOCKS,
+                    sources=SOURCES, categories=CATEGORIES, floors=FLOORS, form_data=form_data,
+                ), 403
         result = run_pipeline(title or description[:60], description, ward, source,
                               floor=floor, room_number=room_number, sub_location=sub_location,
                               user_lat=user_lat, user_lon=user_lon, image_file=image_file)
-        saved = database.insert_complaint({
-            "source": source, "ward": ward,
-            "floor": floor, "room_number": room_number, "sub_location": sub_location,
-            "category": result["category"],
-            "title": title or " ".join(description.split()[:6]) + "...",
-            "description": description, "priority": result["priority"],
-            "confidence": result["confidence"],
-            "is_duplicate": result["is_duplicate"],
-            "duplicate_of": result["duplicate_of"],
-            "is_suspicious": result["is_suspicious"],
-            "suspicion_score": result["suspicion_score"],
-            "suspicion_reason": result["suspicion_reason"],
-            "lat": result["lat"],
-            "lon": result["lon"],
-            "image_url": result["image_url"],
-            "image_analysis": result["image_analysis"],
-            "geo_source": result["geo_source"],
-            "created_at": datetime.now().isoformat(timespec="seconds"),
-        })
-    return render_template("new_complaint.html", result=result, saved=saved,
+        if action == "analyze":
+            mode = "analyze"
+        else:
+            mode = "submit"
+            saved = database.insert_complaint({
+                "source": source, "ward": ward,
+                "floor": floor, "room_number": room_number, "sub_location": sub_location,
+                "category": result["category"],
+                "title": title or " ".join(description.split()[:6]) + "...",
+                "description": description, "priority": result["priority"],
+                "confidence": result["confidence"],
+                "is_duplicate": result["is_duplicate"],
+                "duplicate_of": result["duplicate_of"],
+                "is_suspicious": result["is_suspicious"],
+                "suspicion_score": result["suspicion_score"],
+                "suspicion_reason": result["suspicion_reason"],
+                "lat": result["lat"],
+                "lon": result["lon"],
+                "image_url": result["image_url"],
+                "image_analysis": result["image_analysis"],
+                "geo_source": result["geo_source"],
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+            })
+    return render_template("new_complaint.html", result=result, saved=saved, mode=mode,
+                           form_data=form_data,
                            wards=CAMPUS_BLOCKS, campus_blocks=CAMPUS_BLOCKS,
                            sources=SOURCES, categories=CATEGORIES, floors=FLOORS)
 
@@ -311,6 +337,15 @@ def api_submit():
             user_lat, user_lon = float(raw_lat), float(raw_lon)
     except (ValueError, TypeError):
         user_lat, user_lon = None, None
+
+    if user_lat is not None and user_lon is not None:
+        geo_check = find_nearest_building(user_lat, user_lon)
+        if not geo_check["on_campus"]:
+            return jsonify({
+                "error": f"Away from PCU Campus ({geo_check['campus_distance_meters']}m away). Complaints can only be registered within {geo_check['geofence_radius_meters']}m of PCU campus.",
+                "on_campus": False,
+                "campus_distance_meters": geo_check["campus_distance_meters"],
+            }), 403
 
     result = run_pipeline(data.get("title", ""), description, ward, source,
                           floor=floor, room_number=room_number, sub_location=sub_location,
@@ -377,10 +412,10 @@ def api_conformal_stats():
             "pillar_3_reasoning": "First-Order Logic (FOL) Neuro-Symbolic Safety Constraint Layer",
             "pillar_4_spatial": "Spatio-Temporal Infrastructure Cascade Kernel (ST-ICK)",
         },
-        "conformal_alpha": 0.10,
-        "certified_coverage": "90% Finite-Sample Guaranteed Coverage",
+        "conformal_alpha": MODEL_METRICS.get("conformal_alpha", 0.10),
+        "certified_coverage": f"{round(MODEL_METRICS.get('conformal_coverage', 0.90) * 100, 1)}% Empirical OOF Coverage (Target >= 90%)",
         "safety_hazard_recall": "100.0% Zero-Miss Bound",
-        "expected_calibration_error": 0.038,
+        "expected_calibration_error": MODEL_METRICS.get("ece", 0.0),
         "model_metrics": MODEL_METRICS,
     }), 200
 
@@ -462,6 +497,7 @@ def api_complaint_details(cid):
         "complaint": c,
         "similar": similar,
         "image_metadata": img_meta,
+        "score": score,
         "explanation": explanation,
         "breakdown": breakdown,
         "conformal_prediction": conformal_info,
@@ -610,4 +646,4 @@ if __name__ == "__main__":
     print("  CivicSense — AI-Based Citizen Complaint Analyzer")
     print("  Open:  http://127.0.0.1:5000")
     print("=" * 62)
-    app.run(debug=True, host="127.0.0.1", port=5000)
+    app.run(debug=(os.environ.get("FLASK_DEBUG", "0") == "1"), host="127.0.0.1", port=5000)

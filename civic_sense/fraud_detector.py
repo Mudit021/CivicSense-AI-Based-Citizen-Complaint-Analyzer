@@ -143,6 +143,7 @@ class FraudDetector:
             float(caps_ratio),
             float(digit_ratio),
             float(punct_ratio),
+            float(ward_frequency),
         ]
 
     def fit_baseline(self, samples: list):
@@ -249,7 +250,7 @@ class FraudDetector:
         # -------------------------------------------------------------
         if self._is_fitted:
             try:
-                feats = np.array([self.extract_features(raw)])
+                feats = np.array([self.extract_features(raw, ward_frequency)])
                 pred = self.model.predict(feats)[0]  # -1 = anomaly, 1 = normal
                 decision = self.model.decision_function(feats)[0]
                 

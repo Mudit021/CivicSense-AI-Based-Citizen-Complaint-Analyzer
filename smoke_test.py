@@ -157,6 +157,17 @@ check("POST /api/detect-location", loc_res.status_code == 200, f"({loc_res.statu
 loc_body = loc_res.get_json()
 check("nearest block resolved", loc_body and "nearest_block" in loc_body and loc_body.get("on_campus") is True, str(loc_body))
 
+# Test with off-campus coordinates (~16.8 km away) -> geofence block
+off_loc = client.post("/api/detect-location", json={"lat": 18.9000, "lon": 73.606889})
+off_body = off_loc.get_json()
+check("off-campus detected", off_loc.status_code == 200 and off_body.get("on_campus") is False and bool(off_body.get("nearest_block")), str(off_body))
+off_submit = client.post("/api/complaints", json={
+    "description": "Test complaint from far outside PCU campus",
+    "ward": "A Block", "source": "Student Portal",
+    "lat": 18.9000, "lon": 73.606889,
+})
+check("off-campus submission blocked (403)", off_submit.status_code == 403, f"({off_submit.status_code})")
+
 # Test with invalid coordinates
 bad_loc = client.post("/api/detect-location", json={"lat": "invalid", "lon": "xyz"})
 check("detect-location validation", bad_loc.status_code == 400)

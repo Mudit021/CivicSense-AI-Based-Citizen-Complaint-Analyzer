@@ -170,8 +170,29 @@ def get_complaints(category=None, priority=None, ward=None, status=None, q=None,
 
 
 def complaint_count(category=None, priority=None, ward=None, status=None, is_suspicious=None, floor=None) -> int:
-    return len(get_complaints(category=category, priority=priority, ward=ward,
-                              status=status, is_suspicious=is_suspicious, floor=floor, limit=10_000_000))
+    sql = "SELECT COUNT(*) AS n FROM complaints WHERE 1=1"
+    args = []
+    if category:
+        sql += " AND category = ?"
+        args.append(category)
+    if priority:
+        sql += " AND priority = ?"
+        args.append(priority)
+    if ward:
+        sql += " AND ward = ?"
+        args.append(ward)
+    if floor:
+        sql += " AND floor = ?"
+        args.append(floor)
+    if status:
+        sql += " AND status = ?"
+        args.append(status)
+    if is_suspicious is not None and is_suspicious != "":
+        sql += " AND is_suspicious = ?"
+        args.append(int(is_suspicious))
+    with get_conn() as conn:
+        row = conn.execute(sql, args).fetchone()
+        return int(row["n"]) if row else 0
 
 
 def recent_complaints(limit=10):

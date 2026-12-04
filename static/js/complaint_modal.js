@@ -4,6 +4,16 @@
 let currentModalCid = null;
 let currentModalData = null;
 
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function formatDate(isoStr) {
   if (!isoStr) return '—';
   try {
@@ -152,17 +162,17 @@ function renderModalContent(data) {
     imgEl.src = c.image_url;
 
     let metaHtml = '';
-    if (meta.sharpness_score) {
-      metaHtml += `<div class="meta-kv-item"><span class="meta-label">Sharpness:</span> <span class="meta-val">${meta.sharpness_score} (${meta.sharpness_label || 'Sharp'})</span></div>`;
+    if (meta.sharpness_score !== undefined && meta.sharpness_score !== null) {
+      metaHtml += `<div class="meta-kv-item"><span class="meta-label">Sharpness:</span> <span class="meta-val">${escapeHtml(meta.sharpness_score)} (${escapeHtml(meta.sharpness_label || 'Sharp')})</span></div>`;
     }
     if (meta.defect_tags && meta.defect_tags.length) {
-      metaHtml += `<div class="meta-kv-item"><span class="meta-label">Defect Tags:</span> <span class="meta-val">${meta.defect_tags.join(', ')}</span></div>`;
+      metaHtml += `<div class="meta-kv-item"><span class="meta-label">Defect Tags:</span> <span class="meta-val">${meta.defect_tags.map(escapeHtml).join(', ')}</span></div>`;
     }
     if (meta.dimensions) {
-      metaHtml += `<div class="meta-kv-item"><span class="meta-label">Resolution:</span> <span class="meta-val">${meta.dimensions}</span></div>`;
+      metaHtml += `<div class="meta-kv-item"><span class="meta-label">Resolution:</span> <span class="meta-val">${escapeHtml(meta.dimensions)}</span></div>`;
     }
     if (meta.perceptual_hash) {
-      metaHtml += `<div class="meta-kv-item"><span class="meta-label">dHash:</span> <span class="meta-val mono" style="font-size:11px;">${meta.perceptual_hash}</span></div>`;
+      metaHtml += `<div class="meta-kv-item"><span class="meta-label">dHash:</span> <span class="meta-val mono" style="font-size:11px;">${escapeHtml(meta.perceptual_hash)}</span></div>`;
     }
     document.getElementById('m-evidence-meta').innerHTML = metaHtml || '<div class="muted">Verified photo evidence</div>';
   } else {
@@ -182,7 +192,7 @@ function renderModalContent(data) {
   if (data.conformal_prediction && data.conformal_prediction.prediction_set) {
     confBox.style.display = 'block';
     confTags.innerHTML = data.conformal_prediction.prediction_set.map(s => 
-      `<span class="badge" style="background:#e8f4fd;color:#1971c2;font-size:11px;">${s}</span>`
+      `<span class="badge" style="background:#e8f4fd;color:#1971c2;font-size:11px;">${escapeHtml(s)}</span>`
     ).join(' ');
   } else {
     confBox.style.display = 'none';
@@ -192,17 +202,25 @@ function renderModalContent(data) {
   const prioBadge = document.getElementById('m-prio-badge');
   prioBadge.className = 'badge badge-' + (c.priority || 'medium').toLowerCase();
   prioBadge.textContent = c.priority || 'Medium';
-  document.getElementById('m-prio-score').textContent = (c.score !== undefined && c.score !== null) ? c.score : '—';
-  document.getElementById('m-prio-explanation').textContent = data.explanation || 'Assigned by priority model.';
+  const prioScore = (data.score !== undefined && data.score !== null) ? data.score : c.score;
+  document.getElementById('m-prio-score').textContent = (prioScore !== undefined && prioScore !== null) ? prioScore : '—';
+  const expEl = document.getElementById('m-prio-explanation');
+  if (Array.isArray(data.explanation) && data.explanation.length) {
+    expEl.innerHTML = data.explanation.map(line => `<div>• ${escapeHtml(line)}</div>`).join('');
+  } else {
+    expEl.textContent = data.explanation || 'Assigned by priority model.';
+  }
 
   const symRules = document.getElementById('m-symbolic-rules');
-  if (data.breakdown && data.breakdown._symbolic_res && data.breakdown._symbolic_res.escalated) {
-    symRules.innerHTML = `
+  const symRes = data.breakdown && data.breakdown._symbolic_res;
+  if (symRes && symRes.is_safety_critical && Array.isArray(symRes.axioms) && symRes.axioms.length) {
+    symRules.innerHTML = symRes.axioms.map(ax => `
       <div class="symbolic-axiom-alert">
-        <div style="font-weight:700; font-size:12px;">⚡ Neuro-Symbolic Safety Axiom Triggered:</div>
-        <div style="font-size:11.5px; margin-top:2px;">${data.breakdown._symbolic_res.explanation}</div>
+        <div style="font-weight:700; font-size:12px;">⚡ Neuro-Symbolic Safety Axiom [${escapeHtml(ax.axiom_id)}]:</div>
+        <div style="font-size:11px; font-family:monospace; margin-top:2px;">${escapeHtml(ax.rule)}</div>
+        <div style="font-size:11.5px; margin-top:2px;">${escapeHtml(ax.rationale)}</div>
       </div>
-    `;
+    `).join('');
     symRules.style.display = 'block';
   } else {
     symRules.style.display = 'none';
@@ -247,37 +265,44 @@ function renderSimilarList(similar) {
     const isResolved = sim.status === 'Resolved';
     if (!isResolved) openCount++;
 
+    const safeUrl = escapeHtml(sim.image_url);
     const thumbHtml = sim.image_url ? `
-      <div class="similar-item-thumb" onclick="openLightbox('${sim.image_url}')" title="Zoom evidence photo">
-        <img src="${sim.image_url}" alt="Evidence">
+      <div class="similar-item-thumb" onclick="openLightbox('${safeUrl}')" title="Zoom evidence photo">
+        <img src="${safeUrl}" alt="Evidence">
       </div>
     ` : '';
 
+    const simId = Number(sim.id) || 0;
     const checkHtml = isResolved 
       ? '<span class="text-success" style="font-weight:700;">✓</span>'
-      : `<input type="checkbox" class="modal-sim-check" value="${sim.id}" onchange="updateModalSelectedCount()">`;
+      : `<input type="checkbox" class="modal-sim-check" value="${simId}" onchange="updateModalSelectedCount()">`;
 
     const actionHtml = isResolved
       ? '<span class="badge badge-resolved">Resolved</span>'
-      : `<button type="button" class="btn secondary small btn-resolve-single" onclick="resolveSingleSimilarComplaint(${sim.id}, this)">Resolve</button>`;
+      : `<button type="button" class="btn secondary small btn-resolve-single" onclick="resolveSingleSimilarComplaint(${simId}, this)">Resolve</button>`;
+
+    const descText = sim.description || '';
+    const shortDesc = descText.substring(0, 95) + (descText.length > 95 ? '...' : '');
+    const prioClass = escapeHtml((sim.priority || 'medium').toLowerCase().replace(/[^a-z-]/g, ''));
+    const statusClass = escapeHtml((sim.status || 'open').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z-]/g, ''));
 
     html += `
-      <div class="similar-item-card ${isResolved ? 'item-resolved' : ''}" id="m-sim-item-${sim.id}">
+      <div class="similar-item-card ${isResolved ? 'item-resolved' : ''}" id="m-sim-item-${simId}">
         <div class="similar-item-check">${checkHtml}</div>
         ${thumbHtml}
         <div class="similar-item-content">
           <div class="similar-item-header">
-            <a href="javascript:void(0)" onclick="openComplaintModal(${sim.id})" class="similar-item-title">
-              <b>#${sim.id}</b> · ${sim.title}
+            <a href="javascript:void(0)" onclick="openComplaintModal(${simId})" class="similar-item-title">
+              <b>#${simId}</b> · ${escapeHtml(sim.title)}
             </a>
-            <span class="similar-match-pill">${sim.similarity_pct}% · ${sim.relation_type}</span>
+            <span class="similar-match-pill">${escapeHtml(sim.similarity_pct)}% · ${escapeHtml(sim.relation_type)}</span>
           </div>
-          <div class="similar-item-desc">${sim.description.substring(0, 95)}${sim.description.length > 95 ? '...' : ''}</div>
+          <div class="similar-item-desc">${escapeHtml(shortDesc)}</div>
           <div class="similar-item-meta">
-            <span>📍 ${sim.ward}${sim.floor ? ' · ' + sim.floor : ''}${sim.room_number ? ' · ' + sim.room_number : ''}</span>
-            <span class="badge badge-${(sim.priority||'medium').toLowerCase()}">${sim.priority}</span>
-            <span class="badge badge-${(sim.status||'open').toLowerCase().replace(/\s+/g, '-')}" id="m-sim-badge-${sim.id}">${sim.status}</span>
-            <span class="muted">${formatDate(sim.created_at)}</span>
+            <span>📍 ${escapeHtml(sim.ward)}${sim.floor ? ' · ' + escapeHtml(sim.floor) : ''}${sim.room_number ? ' · ' + escapeHtml(sim.room_number) : ''}</span>
+            <span class="badge badge-${prioClass}">${escapeHtml(sim.priority)}</span>
+            <span class="badge badge-${statusClass}" id="m-sim-badge-${simId}">${escapeHtml(sim.status)}</span>
+            <span class="muted">${escapeHtml(formatDate(sim.created_at))}</span>
           </div>
         </div>
         <div class="similar-item-action">${actionHtml}</div>

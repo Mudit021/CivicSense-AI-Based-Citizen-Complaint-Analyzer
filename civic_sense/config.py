@@ -29,6 +29,7 @@ ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "gif"}
 UNIVERSITY_NAME = "Pimpri Chinchwad University (PCU)"
 CAMPUS_LOCATION = "Sate, Maval, Pune - 412106"
 PCU_COORDINATES = {"lat": 18.749034, "lon": 73.606889}
+CAMPUS_GEOFENCE_RADIUS_M = 800  # Maximum distance (meters) from PCU center to register a complaint
 
 CATEGORIES = [
     "Classroom & Lab Infrastructure",

@@ -129,6 +129,58 @@ def _visual_evidence_score(image_result: dict = None) -> tuple:
 # ---------------------------------------------------------------------------
 # Pillar 3: Neuro-Symbolic Safety Constraint Layer (FOL Hazard Axioms)
 # ---------------------------------------------------------------------------
+_AXIOM_SEMANTIC_PROTOTYPES = [
+    ("AXIOM_1_ELECTRICAL_LIFT_FIRE",
+     "ActiveSparkOrFire(x) ^ PassengerMachinery(x) -> Priority >= High",
+     "High-voltage electrical arcing, live wire shock, or fire smoke near passenger elevator or switchboard.",
+     "High-voltage arcing or fire hazard in passenger lift/switchboard poses immediate electrocution and entrapment risk."),
+    ("AXIOM_2_STRUCTURAL_PHYSICAL_COLLAPSE",
+     "StructuralFailure(x) ^ PedestrianTraffic(x) -> Priority >= High",
+     "Shattered glass window, falling ceiling tiles, or collapsing wall structure in student corridor or classroom.",
+     "Overhead falling hazards, protruding sharp nails, or shattered glass along student thoroughfares require immediate cordon."),
+    ("AXIOM_3_CHEMICAL_GAS_HAZARD",
+     "ChemicalOrGasLeak(x) -> Priority >= High",
+     "Flammable gas pipeline leakage, toxic chemical fumes, or acid spill inside campus laboratory.",
+     "Flammable gas pipeline leakage or volatile chemical exposure requires emergency evacuation protocol."),
+    ("AXIOM_4_PUBLIC_HEALTH_CONTAMINATION",
+     "FoodToxinOrWaterContamination(x) -> Priority >= High",
+     "Students suffering food poisoning, vomiting, or biological contamination in canteen meal or drinking water.",
+     "Biological pathogens or chemical contamination in dining hall meals affects large student cohorts."),
+    ("AXIOM_5_RESIDENTIAL_ENTRAPMENT_SECURITY",
+     "ResidentialEntrapmentOrSecurityThreat(x) -> Priority >= High",
+     "Student trapped inside jammed hostel room, ragging, assault, or physical security threat at night.",
+     "Trapped student in residential hostel room or active harassment threat requires immediate warden dispatch."),
+]
+_AXIOM_PROTO_EMBS = None
+
+
+def _check_semantic_axioms(text: str, already_triggered_ids: set, threshold: float = 0.48) -> list:
+    """Semantic embedding grounding for paraphrased safety hazards using MiniLM."""
+    global _AXIOM_PROTO_EMBS
+    try:
+        from .classifier import get_minilm_encoder
+        enc = get_minilm_encoder()
+        if enc is None:
+            return []
+        if _AXIOM_PROTO_EMBS is None:
+            proto_texts = [p[2] for p in _AXIOM_SEMANTIC_PROTOTYPES]
+            _AXIOM_PROTO_EMBS = enc.encode(proto_texts, normalize_embeddings=True, show_progress_bar=False)
+        q_emb = enc.encode([text], normalize_embeddings=True, show_progress_bar=False)[0]
+        sims = _AXIOM_PROTO_EMBS @ q_emb
+        extra = []
+        for idx, sim in enumerate(sims):
+            ax_id, rule, _, rationale = _AXIOM_SEMANTIC_PROTOTYPES[idx]
+            if ax_id not in already_triggered_ids and float(sim) >= threshold:
+                extra.append({
+                    "axiom_id": ax_id,
+                    "rule": rule,
+                    "rationale": f"{rationale} (Semantic NLI grounding={round(float(sim), 3)})",
+                })
+        return extra
+    except Exception:
+        return []
+
+
 def evaluate_neuro_symbolic_axioms(text: str, category: str, ward: str) -> dict:
     """Evaluate First-Order Logic (FOL) Hazard Axioms over campus physical infrastructure.
     
@@ -148,7 +200,7 @@ def evaluate_neuro_symbolic_axioms(text: str, category: str, ward: str) -> dict:
         })
 
     # Axiom 2: Structural collapse or shattered glass along student corridors
-    if any(k in low for k in ["shattered", "shattered glass", "broken glass", "ceiling falling", "falling ceiling", "structural crack", "plank loose", "nail", "protruding"]) and \
+    if (any(k in low for k in ["shattered", "shattered glass", "broken glass", "ceiling falling", "falling ceiling", "structural crack", "plank loose", "nail", "protruding"]) or ("ceiling" in low and "falling" in low)) and \
        any(k in low for k in ["classroom", "corridor", "hall", "auditorium", "ramp", "stairs", "window"]):
         triggered_axioms.append({
             "axiom_id": "AXIOM_2_STRUCTURAL_PHYSICAL_COLLAPSE",
@@ -180,6 +232,10 @@ def evaluate_neuro_symbolic_axioms(text: str, category: str, ward: str) -> dict:
             "rule": "ResidentialEntrapmentOrSecurityThreat(x) -> Priority >= High",
             "rationale": "Trapped student in residential hostel room or active harassment threat requires immediate warden dispatch.",
         })
+
+    # Semantic embedding grounding for paraphrased hazards without exact keywords
+    triggered_ids = {ax["axiom_id"] for ax in triggered_axioms}
+    triggered_axioms.extend(_check_semantic_axioms(text, triggered_ids))
 
     is_satisfied = len(triggered_axioms) > 0
     return {

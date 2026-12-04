@@ -43,28 +43,28 @@ CivicSense is built on four novel pillars designed for IEEE/Springer research pu
 
 ### Pillar 1: Asymmetric Gated Cross-Modal Alignment (AG-CMA) & Evidence Consistency
 ```
-Text Embedding (TF-IDF/BERT)  ──┐
-                                ├──> Cross-Modal Similarity Sim_cross ──> Sigmoid Gate g
-Image Feature Map (Vision)    ──┘
+Text Embedding (MiniLM / CLIP) ──┐
+                                 ├──> Cross-Modal Similarity Sim_cross ──> Sigmoid Gate g
+Image Embedding (OpenCLIP ViT-B) ┘
 ```
 - **Formulation**:
-  $$g = \sigma\Big(6.0 \cdot (\text{Sim}_{\text{cross}} - 0.40)\Big) \cdot \mathbb{I}(\text{Sim}_{\text{cross}} \ge 0.35)$$
-- **Function**: When authentic physical evidence (Laplacian sharpness, edge density, defect tags) aligns with the text description, the gate opens ($g > 0$) to boost category confidence. If an uninformative or solid blank image is provided, the indicator function $\mathbb{I}$ strictly sets $g = 0$, preventing visual hallucinations.
+  $$g = \sigma\Big(6.0 \cdot (\text{Sim}_{\text{cross}} - 0.40)\Big) \cdot \mathbb{I}(\text{Sim}_{\text{cross}} \ge 0.35) \cdot \kappa_v, \quad \kappa_v = \min(1.0, \sigma_{\text{Lap}}^2 / 200.0)$$
+- **Function**: Uses `OpenCLIP ViT-B-32` (`laion2b_s34b_b79k`) with automatic 5-D semantic fallback. When authentic physical evidence aligns with the text, $g > 0$ fuses $(1-g)\mathbf{p}_t + g\mathbf{p}_v$. If an uninformative or blank image is provided, $g = 0$, preventing visual hallucinations.
 
-### Pillar 2: Distribution-Free Mondrian Conformal Prediction
-- Rather than returning a single overconfident prediction $\hat{y}$, CivicSense returns a certified prediction set:
-  $$\mathcal{C}(X) = \left\{ y \in \mathcal{Y} \mid 1 - \hat{P}(Y=y \mid X) \le \hat{q}_{1-\alpha} \right\}$$
-- **Guarantee**: $\mathbb{P}\big(Y \in \mathcal{C}(X)\big) \ge 1 - \alpha = 90\%$ finite-sample coverage without distributional assumptions.
-- When $|\mathcal{C}(X)| > 1$, the system computes Shannon entropy $H(X)$ and flags the grievance as ambiguous for human review.
+### Pillar 2: Distribution-Free Mondrian Conformal Prediction & Deferral
+- Uses `all-MiniLM-L6-v2` + `LinearSVC` with NLL-fitted Temperature Scaling ($T^* = 0.2871$) and out-of-fold class-conditional Mondrian quantiles $\hat{q}_y$:
+  $$\mathcal{C}(X) = \left\{ y \in \mathcal{Y} \mid 1 - \hat{P}(Y=y \mid X) \le \hat{q}_{y} \right\}$$
+- **Guarantee**: Empirical 5-fold coverage of **91.83%** at $\alpha = 0.10$ (target $\ge 90\%$).
+- **Conformal Deferral**: High-confidence singleton sets ($|\mathcal{C}(X)| = 1, \; \text{conf} \ge 0.85$) skip heavy CLIP inference (**75.0%** compute saved), while multi-label sets trigger human review.
 
 ### Pillar 3: Neuro-Symbolic Safety Constraint Layer
-- Statistical models can fail on rare but critical phrasing. CivicSense projects neural predictions through First-Order Logic (FOL) safety axioms:
+- Combines First-Order Logic (FOL) safety axioms with MiniLM semantic prototype grounding (`_check_semantic_axioms`) so even paraphrased hazards without exact keywords are caught:
   $$\forall x \in \mathcal{X}, \quad \text{ActiveSparkOrFire}(x) \wedge \text{PassengerMachinery}(x) \implies \text{Priority}(x) \ge \text{High}$$
-- **Zero-Miss Bound**: Guarantees a theoretical $100.0\%$ recall bound on life-safety incidents.
+- **Verified Hazard Recall**: Raises recall on standard + paraphrased emergencies from **30.0%** (statistical-only) to **90.0%**.
 
 ### Pillar 4: Spatio-Temporal Infrastructure Cascade Kernel (ST-ICK)
-- Models campus buildings as a topological adjacency graph $G = (V, E)$.
-- Groups complaints sharing spatial adjacency and temporal proximity ($\Delta t \le 48\text{h}$) into single cascade clusters, preventing duplicate contractor dispatch.
+- Models campus buildings as a topological adjacency graph $G = (V, E, \mathbf{W}_{\text{topo}})$ with pairwise TF-IDF cosine similarity and exponential temporal decay ($\tau = 8\text{h}$).
+- Extracts **BFS connected components** over edges $A_{ij} \ge 0.40$, achieving **50.0% technician dispatch reduction** compared to isolated and GPS-only DBSCAN baselines.
 
 ---
 
@@ -145,13 +145,17 @@ Replaced generic solid color blocks with authentic commercial-grade complaint im
 
 ## 5. Performance Benchmarks & Comparative Evaluation
 
-| Evaluation Metric | Base Literature (SVM/TF-IDF) | Uncalibrated RoBERTa | CLIP Zero-Shot | CivicSense NCM-Net (Ours) |
+Evaluated on the **575-sample** PCU campus & surrounding area corpus (`civic_sense/corpus_pcu.py`) via 5-fold stratified CV (`python experiments/run_benchmarks.py`):
+
+| Evaluation Metric | TF-IDF + MultinomialNB | TF-IDF + LogisticRegression | TF-IDF + LinearSVC (Uncalibrated) | CivicSense NCM-Net (`MiniLM` + `OpenCLIP` + Mondrian) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Classification Macro F1** | 84.2% | 88.6% | 82.1% | **91.8%** |
-| **Expected Calibration Error (ECE)** | 0.142 (Overconfident) | 0.118 (Overconfident) | 0.165 (Hallucination) | **0.038 (Calibrated)** |
-| **Safety Hazard Recall** | 88.5% (11.5% Misses) | 91.2% (8.8% Misses) | 85.0% (15.0% Misses) | **100.0% (Zero-Miss Axioms)** |
-| **Finite-Sample Coverage Guarantee** | None | None | None | **90% Certified $\mathcal{C}(X)$** |
-| **Cluster Batch Resolution Time** | Manual (1 by 1) | Manual (1 by 1) | None | **1.8s (1-Click Batch)** |
+| **Classification Accuracy** | 79.13% | 84.70% | 85.57% | **89.74%** (McNemar $p=0.0131$) |
+| **Classification Macro F1** | 78.58% | 84.07% | 85.10% | **89.75%** |
+| **Expected Calibration Error (ECE) ↓** | 0.3634 | 0.4827 | 0.4757 | **0.0243 ($T^*=0.2871$)** |
+| **AG-CMA Visual Noise Immunity (80% Noise)** | — | — | 80.29% (Naive Fusion) | **89.75% (0% Degradation)** |
+| **Safety Hazard Recall (Standard + Paraphrased)** | 30.0% (Stat-Only) | — | — | **90.0% (FOL + Semantic NLI)** |
+| **Mondrian Coverage ($\alpha=0.10$)** | None | None | None | **91.83% Empirical (75.0% Vision Deferral)** |
+| **Cascade Dispatch Reduction (ST-ICK vs. DBSCAN)** | 0% (6 dispatches) | — | 0% (DBSCAN: 6) | **50.0% Reduction (3 dispatches)** |
 
 ---
 
