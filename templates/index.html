@@ -91,16 +91,18 @@
   <div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
       <h2 class="card-title" style="margin:0;">Daily Inflow <span class="hint">· Last {{ trend | length }} Days</span></h2>
-      <span class="badge" style="background:#eef2ff; color:#4338ca; font-size:11px; font-weight:700;">{{ stats.total }} Total</span>
+      <span class="badge" style="background:#eef2ff; color:#4338ca; font-size:11px; font-weight:700;">{{ trend | map(attribute=1) | sum }} in {{ trend | length }}d</span>
     </div>
     
     <div class="bars-chart-container">
       <div class="bars-plot">
         {% for day, count in trend %}
+        {% set pct = (count / (max_trend or 1) * 100) | round(1) %}
+        {% set bar_h = ([6, pct] | max) if count > 0 else 0 %}
         <div class="bar-col" title="{{ day }}: {{ count }} complaints">
           <div class="bar-val">{{ count }}</div>
           <div class="bar-track">
-            <div class="bar" data-height="{{ (count / (max_trend or 1) * 100) | round(1) }}"></div>
+            <div class="bar" data-height="{{ bar_h }}"></div>
           </div>
         </div>
         {% endfor %}

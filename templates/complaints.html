@@ -5,9 +5,33 @@
 <div class="page-head">
   <div>
     <h1 class="page-title">PCU Campus Grievances</h1>
-    <p class="page-sub">{{ rows | length }} grievances listed · auto-classified and prioritized across PCU blocks, hostels, and facilities</p>
+    <p class="page-sub">Auto-classified and prioritized across PCU blocks, hostels, and facilities</p>
   </div>
   <a class="btn" href="{{ url_for('new_complaint') }}">➕ Report New Grievance</a>
+</div>
+
+<!-- Live KPI Row -->
+<div class="grid grid-5" style="margin-bottom: 18px;">
+  <div class="card hoverable"><div class="kpi">
+    <div class="kpi-icon">📥</div>
+    <div><div class="kpi-value">{{ stats.total }}</div><div class="kpi-label">Total Grievances</div></div>
+  </div></div>
+  <div class="card hoverable"><div class="kpi">
+    <div class="kpi-icon red">🚨</div>
+    <div><div class="kpi-value">{{ stats.by_priority.High }}</div><div class="kpi-label">High Priority</div></div>
+  </div></div>
+  <div class="card hoverable"><div class="kpi">
+    <div class="kpi-icon amber">⏳</div>
+    <div><div class="kpi-value">{{ stats.by_status.get('Open', 0) }}</div><div class="kpi-label">Open</div></div>
+  </div></div>
+  <div class="card hoverable"><div class="kpi">
+    <div class="kpi-icon green">✅</div>
+    <div><div class="kpi-value">{{ stats.by_status.get('Resolved', 0) }}</div><div class="kpi-label">Resolved</div></div>
+  </div></div>
+  <div class="card hoverable"><div class="kpi">
+    <div class="kpi-icon purple">🛡️</div>
+    <div><div class="kpi-value">{{ stats.get('suspicious', 0) }}</div><div class="kpi-label">Spam / Anomalies</div></div>
+  </div></div>
 </div>
 
 <form class="card" method="get" style="padding: 14px 18px; margin-bottom: 18px;">

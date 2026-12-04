@@ -195,8 +195,11 @@ def complaints():
         "is_suspicious": request.args.get("is_suspicious", ""),
         "q": request.args.get("q", ""),
     }
-    rows = database.get_complaints(**{k: v for k, v in filters.items() if v != ""})
+    active_filters = {k: v for k, v in filters.items() if v != ""}
+    rows = database.get_complaints(limit=2000, **active_filters)
+    stats = database.get_stats()
     return render_template("complaints.html", rows=rows, filters=filters,
+                           stats=stats, has_filters=bool(active_filters),
                            categories=CATEGORIES, priorities=PRIORITIES,
                            wards=CAMPUS_BLOCKS, campus_blocks=CAMPUS_BLOCKS,
                            floors=FLOORS, statuses=STATUSES)

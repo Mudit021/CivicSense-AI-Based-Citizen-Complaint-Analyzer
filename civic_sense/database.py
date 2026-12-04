@@ -169,7 +169,7 @@ def get_complaints(category=None, priority=None, ward=None, status=None, q=None,
         return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
-def complaint_count(category=None, priority=None, ward=None, status=None, is_suspicious=None, floor=None) -> int:
+def complaint_count(category=None, priority=None, ward=None, status=None, is_suspicious=None, floor=None, q=None) -> int:
     sql = "SELECT COUNT(*) AS n FROM complaints WHERE 1=1"
     args = []
     if category:
@@ -190,6 +190,9 @@ def complaint_count(category=None, priority=None, ward=None, status=None, is_sus
     if is_suspicious is not None and is_suspicious != "":
         sql += " AND is_suspicious = ?"
         args.append(int(is_suspicious))
+    if q:
+        sql += " AND (title LIKE ? OR description LIKE ? OR room_number LIKE ? OR sub_location LIKE ?)"
+        args += [f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"]
     with get_conn() as conn:
         row = conn.execute(sql, args).fetchone()
         return int(row["n"]) if row else 0
